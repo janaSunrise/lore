@@ -218,9 +218,10 @@ impl Parser {
         };
         self.xo_open = false;
         if let Some(Frame::List { items, .. }) = self.stack.last_mut()
-            && let Some(item) = items.last_mut() {
-                item.tag = head.take();
-            }
+            && let Some(item) = items.last_mut()
+        {
+            item.tag = head.take();
+        }
     }
 
     fn pop_frame(&mut self) {

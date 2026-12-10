@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use lore::locate::{ManPath, read_page};
-use lore::mdoc;
 use lore::roff::{self, Fonts, Line};
+use lore::{man, mdoc};
 
 // escapes `inline` knows. anything else after a `\` gets tallied
 const KNOWN: &str = "\\eE-.'` ~0ta&|^)%:/,{}rudpzc\"#!?f([CNobZshvwlLDxXRHSABFgkmMnVY*$O";
@@ -83,6 +83,7 @@ fn every_page_on_this_machine() {
     let mut unknown_specials: BTreeMap<String, (usize, String)> = BTreeMap::new();
     let mut slowest = (Duration::ZERO, PathBuf::new());
     let (mut mdoc_pages, mut empty_mdoc) = (0, Vec::new());
+    let (mut man_pages, mut empty_man) = (0, Vec::new());
     let start = Instant::now();
 
     panic::set_hook(Box::new(|_| {}));
@@ -97,7 +98,12 @@ fn every_page_on_this_machine() {
         let t = Instant::now();
         let result = panic::catch_unwind(|| {
             let lines = roff::read(&src);
-            let page = mdoc::detect(&lines).then(|| mdoc::parse(&lines));
+            let is_mdoc = mdoc::detect(&lines);
+            let page = if is_mdoc {
+                mdoc::parse(&lines)
+            } else {
+                man::parse(&lines)
+            };
             let mut fonts = Fonts::default();
             let mut emitted = Vec::new();
             for line in &lines {
@@ -114,22 +120,26 @@ fn every_page_on_this_machine() {
                     }
                 }
             }
-            (emitted, page)
+            (emitted, page, is_mdoc)
         });
         let took = t.elapsed();
         if took > slowest.0 {
             slowest = (took, path.clone());
         }
-        let Ok((emitted, page)) = result else {
+        let Ok((emitted, p, is_mdoc)) = result else {
             panics.push(path.display().to_string());
             continue;
         };
-        if let Some(p) = page {
-            mdoc_pages += 1;
-            // parsed, but nothing came out: a sign the parser lost the plot
-            if p.name.is_empty() || p.sections.is_empty() {
-                empty_mdoc.push(path.display().to_string());
-            }
+        // parsed, but nothing came out: a sign the parser lost the plot
+        let empty = p.name.is_empty() || p.sections.iter().all(|s| s.blocks.is_empty());
+        let (count, bad) = if is_mdoc {
+            (&mut mdoc_pages, &mut empty_mdoc)
+        } else {
+            (&mut man_pages, &mut empty_man)
+        };
+        *count += 1;
+        if empty {
+            bad.push(path.display().to_string());
         }
 
         let (mut esc, mut spec) = (Vec::new(), Vec::new());
@@ -165,8 +175,18 @@ fn every_page_on_this_machine() {
     for e in read_errors.iter().take(5) {
         println!("  {e}");
     }
-    println!("mdoc pages: {mdoc_pages}, parsed to nothing: {}", empty_mdoc.len());
+    println!(
+        "mdoc pages: {mdoc_pages}, parsed to nothing: {}",
+        empty_mdoc.len()
+    );
     for p in empty_mdoc.iter().take(10) {
+        println!("  {p}");
+    }
+    println!(
+        "man(7) pages: {man_pages}, parsed to nothing: {}",
+        empty_man.len()
+    );
+    for p in empty_man.iter().take(15) {
         println!("  {p}");
     }
     println!("panics: {}", panics.len());

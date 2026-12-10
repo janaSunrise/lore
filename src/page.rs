@@ -6,7 +6,7 @@ pub enum Style {
     Bold,
     Italic,
     Mono,
-    // the rest come from mdoc, which says what a word *is*
+    // the rest come from mdoc, which says what a word is
     Cmd,      // Nm Cm Ic
     Flag,     // Fl
     Arg,      // Ar Fa Va
@@ -61,17 +61,20 @@ impl Page {
 
     /// usage lines from SYNOPSIS, one per paragraph or literal line
     pub fn synopsis(&self) -> Vec<Text> {
-        let mut out = Vec::new();
-        for b in self
-            .section("SYNOPSIS")
-            .map(|s| &s.blocks[..])
-            .unwrap_or_default()
-        {
-            match b {
-                Block::Para(t) => out.push(t.clone()),
-                Block::Literal(lines) => out.extend(lines.iter().cloned()),
-                _ => {}
+        // usage lines: paragraphs and literal lines, also inside indents (npm, many gnu pages)
+        fn walk(blocks: &[Block], out: &mut Vec<Text>) {
+            for b in blocks {
+                match b {
+                    Block::Para(t) => out.push(t.clone()),
+                    Block::Literal(lines) => out.extend(lines.iter().cloned()),
+                    Block::Indented(inner) => walk(inner, out),
+                    _ => {}
+                }
             }
+        }
+        let mut out = Vec::new();
+        if let Some(s) = self.section("SYNOPSIS") {
+            walk(&s.blocks, &mut out);
         }
         out
     }
