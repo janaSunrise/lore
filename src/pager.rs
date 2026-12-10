@@ -106,12 +106,7 @@ impl<'a> Pager<'a> {
         if width != self.width {
             let at = self.top as f64 / self.doc.lines.len().max(1) as f64;
             self.doc = render::page(self.page, width, self.theme);
-            self.text = self
-                .doc
-                .lines
-                .iter()
-                .map(line_text)
-                .collect();
+            self.text = self.doc.lines.iter().map(line_text).collect();
             self.width = width;
             self.top = (at * self.doc.lines.len() as f64) as usize;
             self.find();

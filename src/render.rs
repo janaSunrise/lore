@@ -484,10 +484,7 @@ impl Renderer<'_> {
             // literal usage lines keep their own indent; wrapped bits hang under it
             let plain_line = plain(line);
             let lead = plain_line.len() - plain_line.trim_start().len();
-            let first_word = plain_line
-                .split_whitespace()
-                .next()
-                .map_or(0, str_width);
+            let first_word = plain_line.split_whitespace().next().map_or(0, str_width);
             let hang = if lead > 0 {
                 at + lead + 4
             } else {
@@ -903,8 +900,12 @@ fn examples(p: &Page) -> (Vec<Block>, Vec<Example>) {
     let Some(s) = p.section("EXAMPLES") else {
         return (Vec::new(), Vec::new());
     };
+    let blocks = unwrap_indents(&s.blocks);
+    if code_first(&blocks) {
+        return (Vec::new(), code_then_text(&blocks));
+    }
     let (mut intro, mut out): (Vec<Block>, Vec<Example>) = (Vec::new(), Vec::new());
-    let mut it = s.blocks.iter().peekable();
+    let mut it = blocks.iter().peekable();
     while let Some(b) = it.next() {
         match b {
             Block::Para(t) if matches!(it.peek(), Some(Block::Literal(_))) => {
@@ -942,6 +943,10 @@ fn examples(p: &Page) -> (Vec<Block>, Vec<Example>) {
                     });
                 }
             }
+            // `- find a word:` + its command in each item (grep, many bsd pages)
+            Block::List(l) if l.items.iter().all(|i| list_example(i).is_some()) => {
+                out.extend(l.items.iter().filter_map(list_example));
+            }
             other => match out.last_mut() {
                 Some(e) => e.notes.push(other.clone()),
                 None => intro.push(other.clone()),
@@ -949,6 +954,86 @@ fn examples(p: &Page) -> (Vec<Block>, Vec<Example>) {
         }
     }
     (intro, out)
+}
+
+// an untagged `.IP` on its own only indents: take what's inside. kmutil puts
+// its commands in one, awk its descriptions
+fn unwrap_indents(blocks: &[Block]) -> Vec<Block> {
+    let mut out = Vec::new();
+    for b in blocks {
+        match b {
+            Block::List(l) if l.kind == ListKind::Plain && l.items.len() == 1 => {
+                match &l.items[0] {
+                    i if i.tag.is_empty() => out.extend(i.body.iter().cloned()),
+                    _ => out.push(b.clone()),
+                }
+            }
+            _ => out.push(b.clone()),
+        }
+    }
+    out
+}
+
+// awk writes each command first and says what it does after. text that points
+// ahead (`... like this:`, `the following example`) means the usual order, and
+// text starting lowercase (`are all equivalent.`) goes on from the command
+fn code_first(blocks: &[Block]) -> bool {
+    let ahead = |t: &Text| {
+        let s = plain(t);
+        s.trim_end().ends_with(':') || s.to_lowercase().contains("the following")
+    };
+    matches!(blocks, [Block::Literal(_), Block::Para(t), ..] if starts_upper(t))
+        && !blocks
+            .iter()
+            .any(|b| matches!(b, Block::Para(t) if ahead(t)))
+}
+
+// `"JSON Lint" - ...` counts: quotes and brackets in front don't
+fn starts_upper(t: &[Run]) -> bool {
+    plain(t)
+        .chars()
+        .find(|c| c.is_alphanumeric())
+        .is_some_and(char::is_uppercase)
+}
+
+// each command, with the first paragraph after it as its description and the
+// rest as notes
+fn code_then_text(blocks: &[Block]) -> Vec<Example> {
+    let mut out: Vec<Example> = Vec::new();
+    for b in blocks {
+        match (b, out.last_mut()) {
+            (Block::Literal(cmd), _) => out.push(Example {
+                desc: None,
+                cmd: cmd.clone(),
+                notes: Vec::new(),
+            }),
+            (Block::Para(t), Some(e))
+                if e.desc.is_none() && e.notes.is_empty() && starts_upper(t) =>
+            {
+                e.desc = Some(t.clone());
+            }
+            (other, Some(e)) => e.notes.push(other.clone()),
+            (_, None) => {}
+        }
+    }
+    out
+}
+
+// a bullet, dash or numbered item that's a description and a command
+fn list_example(i: &Item) -> Option<Example> {
+    match &i.body[..] {
+        [Block::Para(t), Block::Literal(cmd), rest @ ..] => Some(Example {
+            desc: Some(t.clone()),
+            cmd: cmd.clone(),
+            notes: rest.to_vec(),
+        }),
+        [Block::Literal(cmd), rest @ ..] => Some(Example {
+            desc: None,
+            cmd: cmd.clone(),
+            notes: rest.to_vec(),
+        }),
+        _ => None,
+    }
 }
 
 impl Renderer<'_> {
@@ -1158,7 +1243,10 @@ mod tests {
         // only usage lines: they go up into the header
         let src = ".TH T 1\n.SH SYNOPSIS\nfoo [options]\n";
         let out = to_plain(&page(&crate::parse(src), 80, &Theme::default()).lines);
-        assert!(out.contains("usage foo [options]") && !out.contains("Synopsis"), "{out}");
+        assert!(
+            out.contains("usage foo [options]") && !out.contains("Synopsis"),
+            "{out}"
+        );
     }
 
     #[test]
@@ -1167,7 +1255,10 @@ mod tests {
         let mut r = renderer(&t, 60);
         let rows = vec![
             vec![text("P_LP64"), text("0x4"), text("is LP64")],
-            vec![text("P_KDEBUG"), text("0x8      kdebug tracing on for this process")],
+            vec![
+                text("P_KDEBUG"),
+                text("0x8      kdebug tracing on for this process"),
+            ],
         ];
         r.table(&rows, 2);
         assert_eq!(
@@ -1177,6 +1268,49 @@ mod tests {
                 "  P_KDEBUG  0x8 kdebug tracing on for this process"
             ]
         );
+    }
+
+    #[test]
+    fn examples_in_a_dash_list_go_up_top() {
+        let src = ".Dd 2024\n.Dt T 1\n.Os\n.Sh NAME\n.Nm t\n.Nd test\n.Sh EXAMPLES\n\
+                   .Bl -dash\n.It\nFind a word:\n.Bd -literal\n$ t -w word\n.Ed\n\
+                   .It\nCount it:\n.Bd -literal\n$ t -c word\n.Ed\n.El\n";
+        let out = to_plain(&page(&crate::parse(src), 80, &Theme::default()).lines);
+        assert!(out.contains("Common ─"), "{out}");
+        assert!(
+            out.contains("1  Find a word\n") && out.contains("2  Count it\n"),
+            "{out}"
+        );
+        assert!(!out.contains("Examples ─"), "{out}");
+    }
+
+    #[test]
+    fn command_first_examples_pair_with_the_text_after() {
+        // awk: command, then what it does, sometimes in an `.IP`
+        let src = ".TH T 1\n.SH EXAMPLES\n.EX\nlength($0) > 72\n.EE\nPrint long lines.\n\
+                   .EX\n{ print $2 }\n.EE\n.IP\nPrint the second field.\n";
+        let out = to_plain(&page(&crate::parse(src), 80, &Theme::default()).lines);
+        assert!(
+            out.contains("1  Print long lines.\n     length($0) > 72"),
+            "{out}"
+        );
+        assert!(
+            out.contains("2  Print the second field.\n     { print $2 }"),
+            "{out}"
+        );
+        // snmpdelta: text pointing ahead means the usual order
+        let src = ".TH T 1\n.SH EXAMPLES\n.EX\n$ t a\n.EE\nThe following one is longer.\n\
+                   .EX\n$ t a b\n.EE\n";
+        let out = to_plain(&page(&crate::parse(src), 80, &Theme::default()).lines);
+        assert!(out.contains("2  The following one is longer.\n     t a b"), "{out}");
+        // ldapcompare: text going on from the command stays with it
+        let src = ".TH T 1\n.SH EXAMPLES\n.EX\n$ t a\n$ t b\n.EE\nare the same.\n";
+        let out = to_plain(&page(&crate::parse(src), 80, &Theme::default()).lines);
+        assert!(out.contains("1  $ t a\n     $ t b\n\n     are the same."), "{out}");
+        // kmutil: the description first, the command alone in an `.IP`
+        let src = ".TH T 1\n.SH EXAMPLES\nLoad a kext:\n.IP\n.EX\n$ t load x\n.EE\n";
+        let out = to_plain(&page(&crate::parse(src), 80, &Theme::default()).lines);
+        assert!(out.contains("1  Load a kext\n     t load x"), "{out}");
     }
 
     #[test]

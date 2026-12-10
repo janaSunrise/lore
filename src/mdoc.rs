@@ -1164,7 +1164,9 @@ mod tests {
                 .collect::<Vec<_>>(),
             [["alpha", "one two"], ["NUL", "\\0"]]
         );
-        let Block::List(l) = &b[1] else { panic!("{b:?}") };
+        let Block::List(l) = &b[1] else {
+            panic!("{b:?}")
+        };
         assert_eq!(plain(&l.items[0].tag), "a b");
     }
 

@@ -379,11 +379,7 @@ fn resolve_so(from: &Path, target: &str) -> Result<PathBuf> {
         .into_iter()
         .flatten()
         .map(|base| base.join(target))
-        .flat_map(|p| {
-            [p.with_added_extension("gz"), p]
-                .into_iter()
-                .rev()
-        })
+        .flat_map(|p| [p.with_added_extension("gz"), p].into_iter().rev())
         .find(|p| p.is_file());
     match found {
         Some(p) => Ok(p),
