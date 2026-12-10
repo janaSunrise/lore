@@ -5,7 +5,7 @@
 //! lists aren't explicit either: an item runs until the next paragraph macro.
 
 use crate::page::{Block, Item, List, ListKind, Page, Run, Section, Style, Text, TextBuf, plain};
-use crate::roff::{self, Font, Fonts, Line};
+use crate::roff::{self, Fonts, Line};
 
 pub fn parse(lines: &[Line]) -> Page {
     let mut p = Parser::default();
@@ -22,15 +22,6 @@ pub fn parse(lines: &[Line]) -> Page {
 // longest one-liner we'll still call an option name (`.PP term` + `.RS`)
 const MAX_TERM: usize = 80;
 
-fn font_style(f: Font) -> Style {
-    match f {
-        Font::Regular => Style::Plain,
-        Font::Bold | Font::BoldItalic => Style::Bold,
-        Font::Italic => Style::Italic,
-        Font::Mono => Style::Mono,
-    }
-}
-
 fn runs(s: &str, fonts: &mut Fonts) -> (Text, bool) {
     let inl = roff::inline(s, fonts);
     let t = inl
@@ -38,7 +29,7 @@ fn runs(s: &str, fonts: &mut Fonts) -> (Text, bool) {
         .into_iter()
         .map(|s| Run {
             text: s.text,
-            style: font_style(s.font),
+            style: s.font.into(),
         })
         .collect();
     (t, inl.joined)
@@ -462,11 +453,10 @@ impl Parser {
             }
             "fi" | "EE" | "Ve" => self.end_nofill(),
             "ft" => self.fonts.set(args.first().map_or("", String::as_str)),
-            "B" | "I" | "SB" | "SM" | "CW" => {
+            "B" | "I" | "SB" | "SM" => {
                 let font = match name {
                     "B" | "SB" => "B",
                     "I" => "I",
-                    "CW" => "CW",
                     _ => "R",
                 };
                 if args.is_empty() {

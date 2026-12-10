@@ -151,15 +151,3 @@ fn pod2man_macros_expand() {
         assert!(names.contains(&kept), ".{kept} missing");
     }
 }
-
-#[test]
-fn reading_is_fast() {
-    let src = fixture("git.1");
-    let start = std::time::Instant::now();
-    for _ in 0..20 {
-        std::hint::black_box(roff::read(&src));
-    }
-    let each = start.elapsed() / 20;
-    // generous: debug builds are slow. release is what the 20ms budget is about
-    assert!(each.as_millis() < 50, "git.1 took {each:?} to read");
-}

@@ -5,7 +5,7 @@
 //! semantic, not just bold/italic.
 
 use crate::page::{Block, Item, List, ListKind, Page, Run, Section, Style, Text, TextBuf};
-use crate::roff::{self, Font, Fonts, Line};
+use crate::roff::{self, Fonts, Line};
 
 /// true if the page is mdoc rather than man(7): it has `.Dd`/`.Dt` before any `.TH`
 pub fn detect(lines: &[Line]) -> bool {
@@ -115,15 +115,6 @@ fn word_style(name: &str) -> Style {
         "Fn" | "Fo" => Style::Func,
         "Ft" | "Vt" => Style::Type,
         _ => Style::Plain,
-    }
-}
-
-fn font_style(f: Font) -> Style {
-    match f {
-        Font::Regular => Style::Plain,
-        Font::Bold | Font::BoldItalic => Style::Bold,
-        Font::Italic => Style::Italic,
-        Font::Mono => Style::Mono,
     }
 }
 
@@ -266,7 +257,7 @@ impl Parser {
             .into_iter()
             .map(|s| Run {
                 text: s.text,
-                style: font_style(s.font),
+                style: s.font.into(),
             })
             .collect();
         if let Some(lines) = self.literal_display() {

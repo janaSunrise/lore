@@ -1,5 +1,7 @@
 //! the parsed page. both parsers (mdoc, man) produce this and the renderer draws it
 
+use crate::roff::Font;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Style {
     Plain,
@@ -19,6 +21,18 @@ pub enum Style {
     Link,     // Lk Mt
     Func,     // Fn Fo
     Type,     // Ft Vt
+}
+
+// plain roff text only knows fonts
+impl From<Font> for Style {
+    fn from(f: Font) -> Self {
+        match f {
+            Font::Regular => Style::Plain,
+            Font::Bold | Font::BoldItalic => Style::Bold,
+            Font::Italic => Style::Italic,
+            Font::Mono => Style::Mono,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
