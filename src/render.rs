@@ -374,7 +374,7 @@ impl Renderer<'_> {
         ];
         let col = EDGE + k + 6 + 3;
 
-        // the text beside the box starts on its second row
+        // the text beside the box starts on the name's row
         let mut text: Vec<Line<'static>> = Vec::new();
         let mut first = vec![self.span(p.name.clone(), Paint::Name)];
         let summary = vec![Run {
@@ -396,13 +396,13 @@ impl Renderer<'_> {
         }];
         text.extend(self.wrap(&meta, vec![], 0, self.width - col, Some(Paint::Muted)));
 
-        for i in 0..boxed.len().max(text.len() + 1) {
+        for i in 0..boxed.len().max(text.len() + 2) {
             let mut l = vec![pad(EDGE)];
             match boxed.get(i) {
                 Some(b) => l.extend(b.iter().cloned()),
                 None => l.push(pad(k + 6)),
             }
-            if let Some(t) = i.checked_sub(1).and_then(|i| text.get(i)) {
+            if let Some(t) = i.checked_sub(2).and_then(|i| text.get(i)) {
                 l.push(pad(3));
                 l.extend(t.spans.iter().cloned());
             }
@@ -1056,7 +1056,7 @@ mod tests {
         r.header(&p);
         let s = to_plain(&r.out);
         let want = format!(
-            "  ╭────────╮\n  │        │   tool · a fairly long summary that has to\n  │  tool  │   wrap, 漢字 included, because it keeps going\n  │        │   on\n  ╰────────╯   {} · section 1\n\n  usage tool [-a] file\n        tool -b\n",
+            "  ╭────────╮\n  │        │\n  │  tool  │   tool · a fairly long summary that has to\n  │        │   wrap, 漢字 included, because it keeps going\n  ╰────────╯   on\n               {} · section 1\n\n  usage tool [-a] file\n        tool -b\n",
             os_name()
         );
         assert_eq!(s, want);
