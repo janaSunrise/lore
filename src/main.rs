@@ -1,12 +1,10 @@
-mod locate;
-
 use std::io::{self, Write};
 use std::process::ExitCode;
 
 use anyhow::{Result, anyhow, bail};
 use clap::Parser;
 
-use locate::{ManPath, Query, read_page};
+use lore::locate::{ManPath, Query, read_page};
 
 #[derive(Parser)]
 #[command(version)]
