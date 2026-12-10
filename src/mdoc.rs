@@ -503,6 +503,16 @@ impl Parser {
         while matches!(self.stack.last(), Some(Frame::Display { .. })) {
             self.pop_frame();
         }
+        // the reader passes tabs in `.It` lines as `"\t"` args. only `-column`
+        // lists care: there they end a cell. everywhere else a tab is a space
+        let column = matches!(self.stack.last(), Some(Frame::List { rows: Some(_), .. }));
+        let words: Vec<String>;
+        let args = if column {
+            args
+        } else {
+            words = args.iter().filter(|a| *a != "\t").cloned().collect();
+            &words
+        };
         let Some(Frame::List { kind, items, rows }) = self.stack.last() else {
             // `.It` outside a list: treat the line as text
             let t = self.phrase(args);
@@ -513,7 +523,7 @@ impl Parser {
 
         if column {
             let mut cells = Vec::new();
-            for cell in args.split(|a| a == "Ta") {
+            for cell in args.split(|a| a == "Ta" || a == "\t") {
                 cells.push(self.phrase(cell));
             }
             if let Some(Frame::List {
@@ -1139,6 +1149,23 @@ mod tests {
                 .collect::<Vec<_>>(),
             [["Key", "Value"], ["a", "b"]]
         );
+
+        // a tab ends a cell too, bare or inside quotes (hexdump, nl, od).
+        // in other lists it's just a space
+        let b = blocks(
+            ".Bl -column x y\n.It alpha\tone two\n.It \"NUL\t\t\\e0\"\n.El\n.Bl -tag\n.It a\tb\n.El\n",
+        );
+        let Block::Table(rows) = &b[0] else {
+            panic!("{b:?}")
+        };
+        assert_eq!(
+            rows.iter()
+                .map(|r| r.iter().map(|c| plain(c)).collect::<Vec<_>>())
+                .collect::<Vec<_>>(),
+            [["alpha", "one two"], ["NUL", "\\0"]]
+        );
+        let Block::List(l) = &b[1] else { panic!("{b:?}") };
+        assert_eq!(plain(&l.items[0].tag), "a b");
     }
 
     #[test]

@@ -184,7 +184,8 @@ impl Reader {
             n if OWN_REQUESTS.contains(&n) => {}
             n => {
                 // `'br\}`: the `\}` closes a running block, it's not an arg
-                let args = self.args(&strip_close(after));
+                // `.It` in a `-column` list: a tab ends a cell like `Ta` does
+                let args = self.args(&strip_close(after), n == "It");
                 match self.macros.get(n) {
                     Some(body) if depth < MAX_DEPTH => {
                         let body = body.clone();
@@ -205,12 +206,12 @@ impl Reader {
 
     // split first, then fill in strings: a `"` that comes out of `\*q` is a
     // plain char, not quoting. `\$*`/`\$@` stand for several args, so those get re-split
-    fn args(&self, raw: &str) -> Vec<String> {
+    fn args(&self, raw: &str, tabs: bool) -> Vec<String> {
         let mut out = Vec::new();
-        for a in split_args(raw) {
+        for a in split_args(raw, tabs) {
             let v = self.finish(&a);
             if a.contains("\\$*") || a.contains("\\$@") {
-                out.extend(split_args(&v));
+                out.extend(split_args(&v, false));
             } else {
                 out.push(v);
             }
@@ -569,16 +570,23 @@ fn skip_past_end(lines: &[String], from: usize, end: &str) -> usize {
 }
 
 // roff args: split on spaces, `"..."` groups, `""` inside quotes is a literal `"`
-fn split_args(s: &str) -> Vec<String> {
+// `tabs`: a tab between args (or inside a quoted one) comes out as an arg of
+// its own, `"\t"`
+fn split_args(s: &str, tabs: bool) -> Vec<String> {
     let c: Vec<char> = s.chars().collect();
     let mut args = Vec::new();
     let mut i = 0;
     loop {
+        let mut tab = false;
         while i < c.len() && (c[i] == ' ' || c[i] == '\t') {
+            tab |= c[i] == '\t';
             i += 1;
         }
         if i >= c.len() {
             break;
+        }
+        if tabs && tab && !args.is_empty() {
+            args.push("\t".to_string());
         }
         let mut a = String::new();
         let quoted = c[i] == '"';
@@ -594,6 +602,15 @@ fn split_args(s: &str) -> Vec<String> {
                 '"' if quoted => {
                     i += 1;
                     break;
+                }
+                // `.It "NUL<tab>\e0"`: a tab ends a cell even inside quotes.
+                // a run of them is one break, like between args
+                '\t' if quoted && tabs => {
+                    if !a.is_empty() || args.last().is_none_or(|l| l != "\t") {
+                        args.push(std::mem::take(&mut a));
+                        args.push("\t".to_string());
+                    }
+                    i += 1;
                 }
                 ' ' | '\t' if !quoted => break,
                 '\\' if i + 1 < c.len() => {

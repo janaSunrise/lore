@@ -114,14 +114,14 @@ pub fn page(p: &Page, width: usize, theme: &Theme) -> Doc {
     };
     let (intro, examples) = examples(p);
 
-    r.header(p);
+    let usage = usage(p);
+    r.header(p, &usage);
     if !examples.is_empty() {
         r.common(&intro, &examples);
     }
-    let has_synopsis = !p.synopsis().is_empty();
     for s in &p.sections {
         let is = |t: &str| s.title.eq_ignore_ascii_case(t);
-        if (is("SYNOPSIS") && has_synopsis) || (is("EXAMPLES") && !examples.is_empty()) {
+        if (is("SYNOPSIS") && !usage.is_empty()) || (is("EXAMPLES") && !examples.is_empty()) {
             continue;
         }
         if is("SEE ALSO") && r.see_also(p, &s.blocks) {
@@ -301,7 +301,16 @@ impl Renderer<'_> {
             // longer than a whole line (a long path, a url): split it at the edge
             let mut w = w;
             while empty && len + width_of(&w) > width && width > len {
-                let (head, tail) = split_at_width(w, width - len);
+                let (mut head, mut tail) = split_at_width(w, width - len);
+                if head.is_empty() && len <= rest {
+                    // a wide char in the last free column. a new line wouldn't have
+                    // more room, so let one char run over instead of looping forever
+                    (head, tail) = split_at_width(tail, 2);
+                    if tail.is_empty() {
+                        w = head;
+                        break;
+                    }
+                }
                 cur.extend(head);
                 lines.push(Line::from(std::mem::replace(&mut cur, vec![pad(rest)])));
                 len = rest;
@@ -360,7 +369,41 @@ impl Renderer<'_> {
     }
 }
 
+// one comma-separated piece of SEE ALSO: a name (`gzip(1)`, `cpio`) or a
+// title (`The Git User's Manual[1]`). a piece of a sentence (`see the
+// handbook`) starts lowercase, which means the section is prose
+fn list_item(item: &str) -> bool {
+    !item.contains(char::is_whitespace) || item.starts_with(char::is_uppercase)
+}
+
+// `gzip(1)`, `curses(3X)`
+fn is_ref(w: &str) -> bool {
+    w.strip_suffix(')')
+        .and_then(|w| w.split_once('('))
+        .is_some_and(|(name, sect)| {
+            !name.is_empty()
+                && sect.starts_with(|c: char| c.is_ascii_digit())
+                && sect.chars().all(|c| c.is_ascii_alphanumeric())
+        })
+}
+
 // ---- the header ----
+
+// the usage lines for the header. only when they're all SYNOPSIS has: a list
+// or table in there would be lost, so then it stays a section of its own
+fn usage(p: &Page) -> Vec<Text> {
+    fn only_usage(blocks: &[Block]) -> bool {
+        blocks.iter().all(|b| match b {
+            Block::Para(_) | Block::Literal(_) => true,
+            Block::Indented(inner) => only_usage(inner),
+            _ => false,
+        })
+    }
+    match p.section("SYNOPSIS") {
+        Some(s) if only_usage(&s.blocks) => p.synopsis(),
+        _ => Vec::new(),
+    }
+}
 
 fn os_name() -> &'static str {
     match std::env::consts::OS {
@@ -379,7 +422,7 @@ const EDGE: usize = 2;
 impl Renderer<'_> {
     // the name in a box, `name · summary` and `source · section` beside
     // it, then the usage lines at full width
-    fn header(&mut self, p: &Page) {
+    fn header(&mut self, p: &Page, synopsis: &[Text]) {
         // a very long name would push the text off the page
         let max = (self.width / 2).saturating_sub(6).max(3);
         let name = if str_width(&p.name) > max {
@@ -432,7 +475,6 @@ impl Renderer<'_> {
             self.out.push(Line::from(l));
         }
 
-        let synopsis = p.synopsis();
         if synopsis.is_empty() {
             return;
         }
@@ -482,18 +524,29 @@ impl Renderer<'_> {
         let mut items = Vec::new();
         for b in blocks {
             let Block::Para(t) = b else { return false };
-            for item in plain(t).split(',') {
-                let item = item.trim().trim_end_matches('.').trim();
-                if item.is_empty() {
+            for piece in plain(t).split(',') {
+                let piece = piece.trim().trim_end_matches('.').trim();
+                // `, and cpio(1)`
+                let piece = ["and ", "or "]
+                    .iter()
+                    .find_map(|w| piece.strip_prefix(w))
+                    .unwrap_or(piece);
+                if piece.is_empty() {
                     continue;
                 }
-                if item.chars().count() > 40 {
+                // `launchd(8) launchd.conf(5)`: references with no commas between
+                if piece.split_whitespace().all(is_ref) {
+                    items.extend(piece.split_whitespace().map(String::from));
+                    continue;
+                }
+                if piece.chars().count() > 40 || !list_item(piece) {
                     return false;
                 }
-                items.push(item.to_string());
+                items.push(piece.to_string());
             }
         }
-        if items.is_empty() {
+        // a list has at least one plain reference, not only titles
+        if !items.iter().any(|i| !i.contains(char::is_whitespace)) {
             return false;
         }
         let mut text = Text::new();
@@ -594,10 +647,10 @@ impl Renderer<'_> {
         self.gap();
         for l in lines {
             let mut out = vec![pad(ind)];
-            out.extend(
-                l.iter()
-                    .map(|r| self.span(r.text.replace('\u{a0}', " "), Paint::Code)),
-            );
+            let mut col = 0;
+            for r in l {
+                out.push(self.span(code_text(&r.text, &mut col), Paint::Code));
+            }
             self.out.push(Line::from(out));
         }
     }
@@ -688,9 +741,11 @@ impl Renderer<'_> {
     fn table(&mut self, rows: &[Vec<Text>], ind: usize) {
         self.gap();
         let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
+        // a row's last cell runs on over the columns it doesn't fill, so it
+        // doesn't make its column wider (ps has one row with spaces, not a tab)
         let mut widths = vec![0; cols];
         for r in rows {
-            for (i, c) in r.iter().enumerate() {
+            for (i, c) in r.iter().enumerate().take(r.len().saturating_sub(1)) {
                 widths[i] = widths[i].max(str_width(&plain(c)));
             }
         }
@@ -724,7 +779,8 @@ impl Renderer<'_> {
                 first.push(pad(widths[i] - str_width(&plain(c)) + 2));
             }
             let tail = r.last().map_or(&[][..], Vec::as_slice);
-            let lines = self.wrap(tail, first, ind + fixed, self.width, None);
+            let hang = ind + widths[..last].iter().map(|w| w + 2).sum::<usize>();
+            let lines = self.wrap(tail, first, hang, self.width, None);
             self.out.extend(lines);
         }
     }
@@ -930,12 +986,37 @@ impl Renderer<'_> {
                     text
                 };
                 let mut line = cmd_first.take().unwrap_or_else(|| vec![pad(at)]);
-                line.push(self.span(text.replace('\u{a0}', " "), Paint::Code));
+                line.push(self.span(code_text(&text, &mut 0), Paint::Code));
                 self.out.push(Line::from(line));
             }
             self.blocks(&e.notes, at);
         }
     }
+}
+
+// code as it shows: nbsp is a space, and tabs go to the next stop (every 8
+// columns from the start of the line, as nroff has them). terminals and the
+// pager don't draw tabs themselves. `col` carries on across a line's runs
+fn code_text(s: &str, col: &mut usize) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\t' => {
+                let n = 8 - *col % 8;
+                out.push_str(&SPACES[..n]);
+                *col += n;
+            }
+            '\u{a0}' => {
+                out.push(' ');
+                *col += 1;
+            }
+            c => {
+                out.push(c);
+                *col += char_width(c);
+            }
+        }
+    }
+    out
 }
 
 // "in long format:" -> "in long format"
@@ -967,6 +1048,15 @@ mod tests {
             tight: false,
             theme,
         }
+    }
+
+    #[test]
+    fn wide_chars_in_one_free_column_dont_hang() {
+        let t = Theme::default();
+        let l = renderer(&t, 40).wrap(&text(&"漢".repeat(30)), vec![], 39, 40, None);
+        // 20 fill the first line, then one per line at the indent
+        assert_eq!(l.len(), 11, "{:?}", strs(&l));
+        assert!(strs(&l)[1..].iter().all(|s| s.trim() == "漢"));
     }
 
     #[test]
@@ -1058,6 +1148,48 @@ mod tests {
     }
 
     #[test]
+    fn synopsis_with_more_than_usage_stays_a_section() {
+        let src = ".TH T 1\n.SH SYNOPSIS\nfoo [options]\n.TP\n.B foo\\-bar\nthe bar variant\n";
+        let out = to_plain(&page(&crate::parse(src), 80, &Theme::default()).lines);
+        assert!(!out.contains("usage"), "{out}");
+        for want in ["Synopsis ─", "foo [options]", "foo-bar", "the bar variant"] {
+            assert!(out.contains(want), "{want}: {out}");
+        }
+        // only usage lines: they go up into the header
+        let src = ".TH T 1\n.SH SYNOPSIS\nfoo [options]\n";
+        let out = to_plain(&page(&crate::parse(src), 80, &Theme::default()).lines);
+        assert!(out.contains("usage foo [options]") && !out.contains("Synopsis"), "{out}");
+    }
+
+    #[test]
+    fn a_short_rows_last_cell_runs_on() {
+        let t = Theme::default();
+        let mut r = renderer(&t, 60);
+        let rows = vec![
+            vec![text("P_LP64"), text("0x4"), text("is LP64")],
+            vec![text("P_KDEBUG"), text("0x8      kdebug tracing on for this process")],
+        ];
+        r.table(&rows, 2);
+        assert_eq!(
+            strs(&r.out),
+            [
+                "  P_LP64    0x4  is LP64",
+                "  P_KDEBUG  0x8 kdebug tracing on for this process"
+            ]
+        );
+    }
+
+    #[test]
+    fn code_tabs_become_spaces_at_stops() {
+        let mut col = 0;
+        assert_eq!(code_text("BEGIN\t{", &mut col), "BEGIN   {");
+        assert_eq!(col, 9);
+        // the stop counts from the line start, across runs
+        assert_eq!(code_text("\tx", &mut col), "       x");
+        assert_eq!(code_text("\u{a0}a", &mut 0), " a");
+    }
+
+    #[test]
     fn header_is_b3() {
         let p = Page {
             name: "tool".into(),
@@ -1076,7 +1208,7 @@ mod tests {
         };
         let th = Theme::default();
         let mut r = renderer(&th, 60);
-        r.header(&p);
+        r.header(&p, &usage(&p));
         let s = to_plain(&r.out);
         let want = format!(
             "  ╭────────╮\n  │        │\n  │  tool  │   tool · a fairly long summary that has to\n  │        │   wrap, 漢字 included, because it keeps going\n  ╰────────╯   on\n               {} · section 1\n\n  usage tool [-a] file\n        tool -b\n",
@@ -1110,5 +1242,18 @@ mod tests {
         // a section with more than references renders as usual
         let mut r = renderer(&th, 60);
         assert!(!r.see_also(&p, &[Block::Literal(vec![])]));
+        // and so does a sentence, even one with commas in it
+        let prose = Block::Para(text("For details, see the handbook, or ask on the list."));
+        assert!(!r.see_also(&p, &[prose]));
+        let titles = Block::Para(text("The Handbook, The FAQ"));
+        assert!(!r.see_also(&p, &[titles]));
+        // references with only spaces between, and a trailing `and`
+        let mut r = renderer(&th, 60);
+        let refs = Block::Para(text("launchd(8) launchd.conf(5), cpio, and tar(5)."));
+        assert!(r.see_also(&p, &[refs]));
+        assert_eq!(
+            strs(&r.out),
+            ["  see also launchd(8) · launchd.conf(5) · cpio · tar(5)"]
+        );
     }
 }

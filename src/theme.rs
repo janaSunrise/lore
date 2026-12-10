@@ -66,10 +66,39 @@ pub fn mocha() -> Theme {
     }
 }
 
+/// no colours at all. the pager still needs its search hits and badge to
+/// show, so those get reverse video and underline, which NO_COLOR allows
+pub fn no_color() -> Theme {
+    let reversed = Look::new().add_modifier(Modifier::REVERSED);
+    let looks = [
+        (Paint::Badge, reversed.add_modifier(Modifier::BOLD)),
+        (Paint::Match, Look::new().add_modifier(Modifier::UNDERLINED)),
+        (Paint::Current, reversed),
+    ];
+    Theme {
+        looks: looks.into_iter().collect(),
+    }
+}
+
 /// `NO_COLOR` set (and not empty) means no colours, see https://no-color.org
 pub fn pick() -> Theme {
     match std::env::var_os("NO_COLOR") {
-        Some(v) if !v.is_empty() => Theme::default(),
+        Some(v) if !v.is_empty() => no_color(),
         _ => mocha(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_color_has_no_colours_but_shows_search_hits() {
+        let t = no_color();
+        assert!(t.looks.values().all(|l| l.fg.is_none() && l.bg.is_none()));
+        for p in [Paint::Match, Paint::Current, Paint::Badge] {
+            assert_ne!(t.look(p), Look::default(), "{p:?}");
+        }
+        assert_ne!(t.look(Paint::Match), t.look(Paint::Current));
     }
 }
