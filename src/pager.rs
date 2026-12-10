@@ -1,7 +1,9 @@
 //! the full-screen pager: the page, a thin rule, a status bar.
 //! scrolls, searches, jumps to the examples and the options.
 
+use std::borrow::Cow;
 use std::io;
+use std::time::Duration;
 
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Position, Rect};
@@ -10,7 +12,7 @@ use ratatui::widgets::Paragraph;
 use ratatui::{DefaultTerminal, Frame};
 
 use crate::page::Page;
-use crate::render::{self, Doc, Paint, Theme};
+use crate::render::{self, Doc, Paint, Theme, line_text, width_of};
 
 /// widest the text gets
 pub const MAX_WIDTH: usize = 100;
@@ -63,10 +65,7 @@ impl<'a> Pager<'a> {
         Pager {
             page,
             theme,
-            doc: Doc {
-                lines: Vec::new(),
-                anchors: Vec::new(),
-            },
+            doc: Doc::default(),
             text: Vec::new(),
             width: 0,
             fixed: None,
@@ -84,11 +83,18 @@ impl<'a> Pager<'a> {
             let size = terminal.size()?;
             self.layout(size.width, size.height);
             terminal.draw(|f| self.draw(f))?;
-            if let Event::Key(k) = event::read()?
-                && k.kind == KeyEventKind::Press
-                && self.key(k) == Step::Quit
-            {
-                return Ok(());
+            // take everything already queued before drawing again, so a
+            // drag-resize lays the page out once, not once per step
+            loop {
+                if let Event::Key(k) = event::read()?
+                    && k.kind == KeyEventKind::Press
+                    && self.key(k) == Step::Quit
+                {
+                    return Ok(());
+                }
+                if !event::poll(Duration::ZERO)? {
+                    break;
+                }
             }
         }
     }
@@ -104,7 +110,7 @@ impl<'a> Pager<'a> {
                 .doc
                 .lines
                 .iter()
-                .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+                .map(line_text)
                 .collect();
             self.width = width;
             self.top = (at * self.doc.lines.len() as f64) as usize;
@@ -223,17 +229,9 @@ impl<'a> Pager<'a> {
             return;
         }
         let exact = self.query.chars().any(char::is_uppercase);
-        // ascii lowercasing keeps byte offsets, so hits map back onto the line
-        let fold = |s: &str| {
-            if exact {
-                s.to_string()
-            } else {
-                s.to_ascii_lowercase()
-            }
-        };
-        let needle = fold(&self.query);
+        let needle = fold(&self.query, exact).into_owned();
         for (i, t) in self.text.iter().enumerate() {
-            for (start, m) in fold(t).match_indices(&needle) {
+            for (start, m) in fold(t, exact).match_indices(&needle) {
                 self.hits.push(Hit {
                     line: i,
                     start,
@@ -308,11 +306,11 @@ impl<'a> Pager<'a> {
     // a line with its search hits marked
     fn highlighted(&self, i: usize) -> Line<'static> {
         let line = &self.doc.lines[i];
-        let marks: Vec<(usize, usize, ratatui::style::Style)> = self
-            .hits
-            .iter()
-            .enumerate()
-            .filter(|(_, h)| h.line == i)
+        // hits are in line order: just this line's slice of them
+        let from = self.hits.partition_point(|h| h.line < i);
+        let to = self.hits.partition_point(|h| h.line <= i);
+        let marks: Vec<(usize, usize, ratatui::style::Style)> = (from..to)
+            .zip(&self.hits[from..to])
             .map(|(n, h)| {
                 let p = if n == self.current {
                     Paint::Current
@@ -358,7 +356,7 @@ impl<'a> Pager<'a> {
         let mut cursor = None;
         if let Some(buf) = &self.typing {
             left.push(Span::styled(format!("/{buf}"), key));
-            cursor = Some(left.iter().map(Span::width).sum());
+            cursor = Some(width_of(&left));
         } else if !self.query.is_empty() {
             left.push(Span::styled(format!("/{}", self.query), muted));
             left.push(Span::raw(" "));
@@ -394,7 +392,7 @@ impl<'a> Pager<'a> {
         }
         hints.extend([("/", "search"), ("q", "quit")]);
 
-        let left_w: usize = left.iter().map(Span::width).sum();
+        let left_w = width_of(&left);
         // hints go, first one first, until it fits
         loop {
             let mut right = Vec::new();
@@ -403,7 +401,7 @@ impl<'a> Pager<'a> {
                 right.push(Span::styled(format!(" {label}  "), muted));
             }
             right.push(Span::styled(format!("{percent} "), muted));
-            let right_w: usize = right.iter().map(Span::width).sum();
+            let right_w = width_of(&right);
             if left_w + right_w < width || hints.is_empty() {
                 left.push(Span::raw(
                     " ".repeat(width.saturating_sub(left_w + right_w)),
@@ -413,6 +411,15 @@ impl<'a> Pager<'a> {
             }
             hints.remove(0);
         }
+    }
+}
+
+// ascii lowercasing keeps byte offsets, so hits map back onto the line
+fn fold(s: &str, exact: bool) -> Cow<'_, str> {
+    if exact {
+        Cow::Borrowed(s)
+    } else {
+        Cow::Owned(s.to_ascii_lowercase())
     }
 }
 
@@ -555,7 +562,7 @@ mod tests {
         let mut p = Pager::new(&page, &theme);
         p.layout(40, 10);
         let (line, _) = p.status(40);
-        let s: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        let s = line_text(&line);
         assert_eq!(Span::raw(s.as_str()).width(), 40, "{s}");
         assert!(!s.contains("examples") && s.contains("q quit"), "{s}");
     }

@@ -1,11 +1,12 @@
 // the plain renderer on every fixture: nothing but code runs past the width,
 // and the parts land where they should
 
+mod common;
+
+use common::{FIXTURES, fixture};
 use lore::render::{self, Paint, Theme};
 use ratatui::style::Style;
 use ratatui::text::Line;
-
-const FIXTURES: [&str; 5] = ["tar.1", "ls.1", "find.1", "git.1", "config_data.1"];
 
 // code gets a look of its own, so the checks can tell it apart
 fn theme() -> Theme {
@@ -15,13 +16,11 @@ fn theme() -> Theme {
 }
 
 fn render(name: &str, width: usize) -> Vec<Line<'static>> {
-    let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
-    let src = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    render::page(&lore::parse(&src), width, &theme()).lines
+    render::page(&lore::parse(&fixture(name)), width, &theme()).lines
 }
 
 fn text(l: &Line) -> String {
-    l.spans.iter().map(|s| s.content.as_ref()).collect()
+    render::line_text(l)
 }
 
 #[test]

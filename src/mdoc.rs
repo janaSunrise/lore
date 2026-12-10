@@ -4,7 +4,9 @@
 //! mdoc says what each word is (a flag, an arg, a path), so styles here are
 //! semantic, not just bold/italic.
 
-use crate::page::{Block, Item, List, ListKind, Page, Run, Section, Style, Text, TextBuf};
+use crate::page::{
+    Block, Item, List, ListKind, Page, Run, Section, Style, Text, TextBuf, capitalize, runs,
+};
 use crate::roff::{self, Fonts, Line};
 
 /// true if the page is mdoc rather than man(7): it has `.Dd`/`.Dt` before any `.TH`
@@ -147,15 +149,20 @@ struct Parser {
 }
 
 impl Parser {
-    fn finish(mut self) -> Page {
-        self.close_section();
-        let p = &mut self.page;
-        p.sections.retain(|s| s.title != "NAME");
-        p.name = p
+    // the first name in NAME, else the title from `.Dt`
+    fn page_name(&self) -> String {
+        self.page
             .names
             .first()
             .cloned()
-            .unwrap_or_else(|| self.dt_title.clone());
+            .unwrap_or_else(|| self.dt_title.clone())
+    }
+
+    fn finish(mut self) -> Page {
+        self.close_section();
+        self.page.name = self.page_name();
+        let p = &mut self.page;
+        p.sections.retain(|s| s.title != "NAME");
         if p.manual.is_none() {
             p.manual = manual_for(&p.section).map(String::from);
         }
@@ -251,20 +258,12 @@ impl Parser {
     }
 
     fn text_line(&mut self, t: &str) {
-        let inl = roff::inline(t, &mut self.fonts);
-        let runs: Text = inl
-            .spans
-            .into_iter()
-            .map(|s| Run {
-                text: s.text,
-                style: s.font.into(),
-            })
-            .collect();
+        let (t, joined) = runs(t, &mut self.fonts);
         if let Some(lines) = self.literal_display() {
-            lines.push(runs);
+            lines.push(t);
             return;
         }
-        self.sink().append_runs(runs, inl.joined);
+        self.sink().append_runs(t, joined);
     }
 
     fn macro_line(&mut self, name: &str, args: &[String]) {
@@ -373,17 +372,15 @@ impl Parser {
             "D1" | "Dl" => {
                 self.flush_para();
                 let t = self.phrase(args);
-                let block = if name == "Dl" {
-                    Block::Literal(vec![t])
-                } else {
-                    Block::Indented(vec![Block::Para(t)])
-                };
                 if let Some(lines) = self.literal_display() {
-                    if let Block::Literal(mut l) = block {
-                        lines.append(&mut l);
+                    // inside a literal display only `.Dl` adds a line
+                    if name == "Dl" {
+                        lines.push(t);
                     }
+                } else if name == "Dl" {
+                    self.target().push(Block::Literal(vec![t]));
                 } else {
-                    self.target().push(block);
+                    self.target().push(Block::Indented(vec![Block::Para(t)]));
                 }
             }
             "Nd" => {
@@ -431,12 +428,8 @@ impl Parser {
                     None => self.sink().append_runs(t, false),
                 }
             }
-            "Ex" => {
-                let t = self.std_text(args, true);
-                self.sink().append_runs(t, false);
-            }
-            "Rv" => {
-                let t = self.std_text(args, false);
+            "Ex" | "Rv" => {
+                let t = self.std_text(args, name == "Ex");
                 self.sink().append_runs(t, false);
             }
             "Lb" => {
@@ -534,22 +527,19 @@ impl Parser {
 
         let mut tag = TextBuf::with_spacing(!self.no_spacing);
         let mut body = None;
-        match kind {
-            ListKind::Tag => {
-                self.xo_open = false;
-                self.tokens(&mut tag, args, Style::Plain);
-            }
-            _ => {
-                let marker = match kind {
-                    ListKind::Bullet => "•".to_string(),
-                    ListKind::Dash => "-".to_string(),
-                    ListKind::Enum => format!("{}.", n + 1),
-                    _ => String::new(),
-                };
-                tag.word(&marker, Style::Plain);
-                if !args.is_empty() {
-                    body = Some(self.phrase(args));
-                }
+        if kind == ListKind::Tag {
+            self.xo_open = false;
+            self.tokens(&mut tag, args, Style::Plain);
+        } else {
+            let marker = match kind {
+                ListKind::Bullet => "•".to_string(),
+                ListKind::Dash => "-".to_string(),
+                ListKind::Enum => format!("{}.", n + 1),
+                _ => String::new(),
+            };
+            tag.word(&marker, Style::Plain);
+            if !args.is_empty() {
+                body = Some(self.phrase(args));
             }
         }
 
@@ -656,12 +646,7 @@ impl Parser {
                 let default = match name {
                     "Ar" => "file ...".to_string(),
                     "Pa" => "~".to_string(),
-                    _ => self
-                        .page
-                        .names
-                        .first()
-                        .cloned()
-                        .unwrap_or_else(|| self.dt_title.clone()),
+                    _ => self.page_name(),
                 };
                 b.word(&default, word_style(name));
                 for a in args {
@@ -861,13 +846,7 @@ impl Parser {
             .map(|a| roff::plain(a))
             .collect();
         if names.is_empty() {
-            names.push(
-                self.page
-                    .names
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| self.dt_title.clone()),
-            );
+            names.push(self.page_name());
         }
         let mut b = TextBuf::default();
         b.word("The", Style::Plain);
@@ -960,13 +939,6 @@ fn os_name(macro_name: &str, v: &[String]) -> String {
     } else {
         format!("{base} {first}")
     }
-}
-
-fn capitalize(s: &str) -> String {
-    let mut c = s.chars();
-    c.next()
-        .map(|f| f.to_uppercase().chain(c).collect())
-        .unwrap_or_default()
 }
 
 fn library(name: &str) -> String {

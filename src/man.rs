@@ -4,7 +4,9 @@
 //! man(7) only says bold/italic, not what a word is, so runs keep font styles.
 //! lists aren't explicit either: an item runs until the next paragraph macro.
 
-use crate::page::{Block, Item, List, ListKind, Page, Run, Section, Style, Text, TextBuf, plain};
+use crate::page::{
+    Block, Item, List, ListKind, Page, Run, Section, Style, Text, TextBuf, plain, runs,
+};
 use crate::roff::{self, Fonts, Line};
 
 pub fn parse(lines: &[Line]) -> Page {
@@ -21,19 +23,6 @@ pub fn parse(lines: &[Line]) -> Page {
 
 // longest one-liner we'll still call an option name (`.PP term` + `.RS`)
 const MAX_TERM: usize = 80;
-
-fn runs(s: &str, fonts: &mut Fonts) -> (Text, bool) {
-    let inl = roff::inline(s, fonts);
-    let t = inl
-        .spans
-        .into_iter()
-        .map(|s| Run {
-            text: s.text,
-            style: s.font.into(),
-        })
-        .collect();
-    (t, inl.joined)
-}
 
 // `.B x`: the whole arg list in one font
 fn in_font(font: &str, s: &str) -> Text {
@@ -202,28 +191,31 @@ impl Parser {
             return;
         }
         let lvl = self.levels.pop().expect("checked");
-        if let Some(term) = lvl.term {
-            self.add_item(ListKind::Tag, term, lvl.blocks);
-            // the docbook pattern ends the item at `.RE`; the next `.PP` term starts another
-            self.top().item_open = false;
-        } else if let Some((kind, tag)) = lvl.marker {
-            let tag = vec![Run {
-                text: tag,
-                style: Style::Plain,
-            }];
+        let item = match (lvl.term, lvl.marker) {
+            (Some(term), _) => Some((ListKind::Tag, term)),
+            (None, Some((kind, tag))) => Some((kind, vec![Run::plain(tag)])),
+            (None, None) => None,
+        };
+        if let Some((kind, tag)) = item {
             self.add_item(kind, tag, lvl.blocks);
+            // the docbook pattern ends the item at `.RE`; the next `.PP` term starts another
             self.top().item_open = false;
         } else if !lvl.blocks.is_empty() {
             self.target().push(Block::Indented(lvl.blocks));
         }
     }
 
-    fn close_section(&mut self) {
+    // ends every list and indent, back to the section's own blocks
+    fn close_levels(&mut self) {
         self.break_block();
         self.pending = None;
         while self.levels.len() > 1 {
             self.pop_level();
         }
+    }
+
+    fn close_section(&mut self) {
+        self.close_levels();
         let root = std::mem::take(&mut self.levels[0]);
         if let Some(s) = self.page.sections.last_mut() {
             s.blocks.extend(root.blocks);
@@ -239,25 +231,12 @@ impl Parser {
     fn start_section(&mut self, title: String, sub: bool) {
         // npm writes NAME, then everything else as `.SS` under it. from then on
         // `.SS` is this page's section heading
-        if sub && self.in_name() {
-            self.ss_is_sh = true;
-        }
-        if !sub {
-            self.ss_is_sh = false;
-        }
+        self.ss_is_sh = sub && (self.ss_is_sh || self.in_name());
         if sub && !self.ss_is_sh {
             // `.SS` stays inside the section, but ends any lists or indents
-            self.break_block();
-            self.pending = None;
-            while self.levels.len() > 1 {
-                self.pop_level();
-            }
+            self.close_levels();
             self.top().item_open = false;
-            let t = vec![Run {
-                text: title,
-                style: Style::Plain,
-            }];
-            self.target().push(Block::Heading(t));
+            self.target().push(Block::Heading(vec![Run::plain(title)]));
         } else {
             self.close_section();
             self.page.sections.push(Section {
@@ -402,10 +381,7 @@ impl Parser {
                 let t = if kind == ListKind::Tag {
                     runs(&args[0], &mut Fonts::default()).0
                 } else {
-                    vec![Run {
-                        text: tag.to_string(),
-                        style: Style::Plain,
-                    }]
+                    vec![Run::plain(tag)]
                 };
                 self.add_item(kind, t, Vec::new());
             }
@@ -420,13 +396,12 @@ impl Parser {
                 });
             }
             "RS" => {
-                let lines = self.para_lines;
                 let term_ok = self.after_pp
-                    && lines == 1
+                    && self.para_lines == 1
                     && self.nofill.is_none()
                     && !self.para.is_empty()
                     && {
-                        let p = plain(&self.para.clone().take());
+                        let p = plain(self.para.text());
                         let p = p.trim_end();
                         p.chars().count() <= MAX_TERM && !p.ends_with(['.', ':'])
                     };
@@ -467,10 +442,10 @@ impl Parser {
                 }
             }
             "BR" | "BI" | "IB" | "IR" | "RB" | "RI" => {
-                let fonts: Vec<String> = name.chars().map(String::from).collect();
+                let fonts = [&name[..1], &name[1..]];
                 let mut t = Text::new();
                 for (i, a) in args.iter().enumerate() {
-                    t.extend(in_font(&fonts[i % 2], a));
+                    t.extend(in_font(fonts[i % 2], a));
                 }
                 self.add(t, false);
             }
@@ -558,23 +533,23 @@ impl Parser {
             return;
         }
         // `T{` ... `T}` spans lines
-        if let Some((cells, text)) = &mut tbl.cell {
-            if let Some(rest) = s.strip_prefix("T}") {
-                let cell = std::mem::take(text);
-                let mut cells = std::mem::take(cells);
-                cells.push(runs(cell.trim(), &mut Fonts::default()).0);
-                tbl.cell = None;
-                let tab = tbl.tab.unwrap_or('\t');
-                let rest = rest.strip_prefix(tab).unwrap_or(rest);
-                if rest.is_empty() {
-                    tbl.rows.push(cells);
-                } else {
-                    let line = rest.to_string();
-                    self.tbl_cells(cells, &line);
-                }
+        if let Some((_, text)) = &mut tbl.cell
+            && !s.starts_with("T}")
+        {
+            text.push_str(s);
+            text.push(' ');
+            return;
+        }
+        if let Some(rest) = s.strip_prefix("T}")
+            && let Some((mut cells, text)) = tbl.cell.take()
+        {
+            cells.push(runs(text.trim(), &mut Fonts::default()).0);
+            let tab = tbl.tab.unwrap_or('\t');
+            let rest = rest.strip_prefix(tab).unwrap_or(rest);
+            if rest.is_empty() {
+                tbl.rows.push(cells);
             } else {
-                text.push_str(s);
-                text.push(' ');
+                self.tbl_cells(cells, rest);
             }
             return;
         }

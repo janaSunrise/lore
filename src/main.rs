@@ -54,13 +54,8 @@ fn run(cli: &Cli) -> Result<()> {
     if tty && !cli.plain {
         return Ok(pager::run(&page, &theme::pick(), env_width("MANWIDTH"))?);
     }
+    let doc = render::page(&page, width(), &theme::pick());
     // colours only when a person is looking; a pipe gets plain text
-    let theme = if tty {
-        theme::pick()
-    } else {
-        render::Theme::default()
-    };
-    let doc = render::page(&page, width(), &theme);
     emit(&if tty {
         render::to_ansi(&doc.lines)
     } else {

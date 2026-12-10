@@ -1,6 +1,6 @@
 //! the parsed page. both parsers (mdoc, man) produce this and the renderer draws it
 
-use crate::roff::Font;
+use crate::roff::{self, Font, Fonts};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Style {
@@ -41,11 +41,41 @@ pub struct Run {
     pub style: Style,
 }
 
+impl Run {
+    pub fn plain(text: impl Into<String>) -> Self {
+        Run {
+            text: text.into(),
+            style: Style::Plain,
+        }
+    }
+}
+
 /// styled text. `\n` in a run is a forced line break, `\u{a0}` a non-breaking space
 pub type Text = Vec<Run>;
 
 pub fn plain(t: &[Run]) -> String {
     t.iter().map(|r| r.text.as_str()).collect()
+}
+
+/// a roff line as runs in its fonts, and whether it ended in `\c`
+pub fn runs(s: &str, fonts: &mut Fonts) -> (Text, bool) {
+    let inl = roff::inline(s, fonts);
+    let t = inl
+        .spans
+        .into_iter()
+        .map(|s| Run {
+            text: s.text,
+            style: s.font.into(),
+        })
+        .collect();
+    (t, inl.joined)
+}
+
+pub fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -172,6 +202,10 @@ impl TextBuf {
         self.text.is_empty()
     }
 
+    pub fn text(&self) -> &[Run] {
+        &self.text
+    }
+
     pub fn take(&mut self) -> Text {
         self.glue = false;
         self.lead_glue = false;
@@ -240,8 +274,13 @@ impl TextBuf {
         if !other.lead_glue {
             self.space();
         }
+        // moves each run in; only same-style neighbours get joined
         for r in other.text {
-            self.push(&r.text, r.style);
+            match self.text.last_mut() {
+                _ if r.text.is_empty() => {}
+                Some(last) if last.style == r.style => last.text.push_str(&r.text),
+                _ => self.text.push(r),
+            }
         }
         self.glue = other.glue;
     }

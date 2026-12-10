@@ -9,6 +9,7 @@
 //!
 //! we act like nroff, i.e. a terminal: `.if n` is true, `.if t` is false.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -228,7 +229,9 @@ impl Reader {
     fn finish(&self, s: &str) -> String {
         let mut s = self.interp(s, false, 0);
         for (from, to) in &self.tr {
-            s = s.replace(from.as_str(), to);
+            if s.contains(from.as_str()) {
+                s = s.replace(from.as_str(), to);
+            }
         }
         s
     }
@@ -237,6 +240,10 @@ impl Reader {
     // `unescape` turns `\\` into `\`, which is what happens to `.ds`/`.de` bodies
     // when they're defined; everywhere else `\\` is left for `inline`.
     fn interp(&self, s: &str, unescape: bool, depth: usize) -> String {
+        // most lines have no escapes at all
+        if !s.contains('\\') {
+            return s.to_string();
+        }
         let c: Vec<char> = s.chars().collect();
         let mut out = String::with_capacity(s.len());
         let mut i = 0;
@@ -359,18 +366,17 @@ impl Reader {
             name = self.string(&name);
         }
 
-        let mut body = Vec::new();
-        let mut i = next;
-        while i < lines.len() && !is_end(&lines[i], end) {
-            body.push(self.interp(&lines[i], true, 0));
-            i += 1;
-        }
+        let e = find_end(lines, next, end);
+        let body: Vec<String> = lines[next..e]
+            .iter()
+            .map(|l| self.interp(l, true, 0))
+            .collect();
         if kind.starts_with("am") {
             self.macros.entry(name).or_default().extend(body);
         } else {
             self.macros.insert(name, body);
         }
-        (i + 1).min(lines.len())
+        (e + 1).min(lines.len())
     }
 
     fn set_reg(&mut self, after: &str) {
@@ -444,8 +450,8 @@ impl Reader {
                 let (name, rest) = word(&s[1..]);
                 (self.regs.contains_key(name), rest)
             }
-            Some('c') => (true, word(&s[1..]).1), // "does this char exist": sure
-            Some('F') => (true, word(&s[1..]).1), // font exists
+            // "does this char / font exist": sure
+            Some('c' | 'F') => (true, word(&s[1..]).1),
             Some('m' | 'S') => (false, word(&s[1..]).1), // color / style
             // `'a'b'`: string compare
             Some(d) if !d.is_alphanumeric() && !"(+-.\\|".contains(d) => {
@@ -525,7 +531,10 @@ fn brace_delta(s: &str) -> i32 {
 
 // drops each `\}`, but not the `}` of an escaped backslash (`\\}`).
 // steps over escapes two chars at a time like brace_delta
-fn strip_close(s: &str) -> String {
+fn strip_close(s: &str) -> Cow<'_, str> {
+    if !s.contains("\\}") {
+        return Cow::Borrowed(s);
+    }
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars();
     while let Some(c) = chars.next() {
@@ -538,7 +547,7 @@ fn strip_close(s: &str) -> String {
             }
         }
     }
-    out
+    Cow::Owned(out)
 }
 
 // `..` ends `.de` and `.ig` by default; `.de X end` ends at `.end`
@@ -548,12 +557,15 @@ fn is_end(line: &str, end: &str) -> bool {
         .is_some_and(|r| r.split([' ', '\t', '\\']).next() == Some(end))
 }
 
+// the line that ends a `.de` or `.ig` body, or the end of the file
+fn find_end(lines: &[String], from: usize, end: &str) -> usize {
+    (from..lines.len())
+        .find(|&i| is_end(&lines[i], end))
+        .unwrap_or(lines.len())
+}
+
 fn skip_past_end(lines: &[String], from: usize, end: &str) -> usize {
-    let mut i = from;
-    while i < lines.len() && !is_end(&lines[i], end) {
-        i += 1;
-    }
-    (i + 1).min(lines.len())
+    (find_end(lines, from, end) + 1).min(lines.len())
 }
 
 // roff args: split on spaces, `"..."` groups, `""` inside quotes is a literal `"`
@@ -820,8 +832,18 @@ const NAMED: &str = "fFgkmMnVY*$O";
 
 /// one line's escapes -> spans. `\fB` etc change `fonts`, which carries over
 pub fn inline(s: &str, fonts: &mut Fonts) -> Inline {
-    let c: Vec<char> = s.chars().collect();
     let mut out = Inline::default();
+    // most lines have no escapes: one span in the current font
+    if !s.contains('\\') {
+        if !s.is_empty() {
+            out.spans.push(Span {
+                text: s.to_string(),
+                font: fonts.cur,
+            });
+        }
+        return out;
+    }
+    let c: Vec<char> = s.chars().collect();
     let mut buf = String::new();
 
     let flush = |buf: &mut String, out: &mut Inline, font: Font| {

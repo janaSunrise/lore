@@ -7,7 +7,7 @@ use std::fmt::Write;
 use ratatui::style::{Color, Modifier, Style as Look};
 use ratatui::text::{Line, Span};
 
-use crate::page::{Block, Item, List, ListKind, Page, Run, Style, Text, plain};
+use crate::page::{Block, Item, List, ListKind, Page, Run, Style, Text, capitalize, plain};
 
 /// what a piece of text is, so a theme can colour it
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -41,6 +41,7 @@ impl Theme {
 }
 
 /// a rendered page, plus where each section starts so the pager can jump
+#[derive(Default)]
 pub struct Doc {
     pub lines: Vec<Line<'static>>,
     pub anchors: Vec<Anchor>,
@@ -97,8 +98,7 @@ fn term_color(c: Color) -> Option<crossterm::style::Color> {
 pub fn to_plain(lines: &[Line]) -> String {
     let mut out = String::new();
     for l in lines {
-        let s: String = l.spans.iter().map(|s| s.content.as_ref()).collect();
-        out.push_str(s.trim_end());
+        out.push_str(line_text(l).trim_end());
         out.push('\n');
     }
     out
@@ -128,11 +128,7 @@ pub fn page(p: &Page, width: usize, theme: &Theme) -> Doc {
             continue;
         }
         let tags = tags_in(&s.blocks);
-        r.section(
-            &section_title(&s.title),
-            &count_label(&s.title, &s.blocks),
-            tags,
-        );
+        r.section(&section_title(&s.title), &count_label(&s.title, tags), tags);
         r.blocks(&s.blocks, IND);
     }
     Doc {
@@ -148,16 +144,35 @@ const BODY: usize = 4;
 
 type Spans = Vec<Span<'static>>;
 
+const SPACES: &str = match std::str::from_utf8(&[b' '; 256]) {
+    Ok(s) => s,
+    Err(_) => panic!(),
+};
+
+// borrows its spaces, so the padding all over a page costs nothing
 fn pad(n: usize) -> Span<'static> {
-    Span::raw(" ".repeat(n))
+    match SPACES.get(..n) {
+        Some(s) => Span::raw(s),
+        None => Span::raw(" ".repeat(n)),
+    }
 }
 
-fn width_of(spans: &[Span]) -> usize {
+pub(crate) fn width_of(spans: &[Span]) -> usize {
     spans.iter().map(Span::width).sum()
 }
 
+// columns `s` takes on screen
+fn str_width(s: &str) -> usize {
+    Span::raw(s).width()
+}
+
 fn char_width(c: char) -> usize {
-    Span::raw(&*c.encode_utf8(&mut [0; 4])).width()
+    str_width(c.encode_utf8(&mut [0; 4]))
+}
+
+/// a line's text without its styles
+pub fn line_text(l: &Line) -> String {
+    l.spans.iter().map(|s| s.content.as_ref()).collect()
 }
 
 // the longest start of `s` that fits in `n` columns, and the columns left.
@@ -225,21 +240,28 @@ impl Renderer<'_> {
                 out.push(Some(std::mem::take(cur)));
             }
         };
+        // spaces end a word, `\n` also ends the line. nbsp is part of the word
+        let breaks = |c: char| c == '\n' || (c.is_whitespace() && c != '\u{a0}');
         for r in t {
             let look = self.theme.look(paint.unwrap_or(Paint::Text(r.style)));
-            for c in r.text.chars() {
-                if c == '\n' {
-                    end(&mut cur, &mut out);
-                    out.push(None);
-                } else if c.is_whitespace() && c != '\u{a0}' {
-                    end(&mut cur, &mut out);
-                } else {
-                    let c = if c == '\u{a0}' { ' ' } else { c };
+            let mut rest = r.text.as_str();
+            while !rest.is_empty() {
+                let n = rest.find(breaks).unwrap_or(rest.len());
+                if n > 0 {
+                    let w = rest[..n].replace('\u{a0}', " ");
                     match cur.last_mut() {
-                        Some(s) if s.style == look => s.content.to_mut().push(c),
-                        _ => cur.push(Span::styled(c.to_string(), look)),
+                        Some(s) if s.style == look => s.content.to_mut().push_str(&w),
+                        _ => cur.push(Span::styled(w, look)),
                     }
                 }
+                let Some(c) = rest[n..].chars().next() else {
+                    break;
+                };
+                end(&mut cur, &mut out);
+                if c == '\n' {
+                    out.push(None);
+                }
+                rest = &rest[n + c.len_utf8()..];
             }
         }
         end(&mut cur, &mut out);
@@ -300,14 +322,14 @@ impl Renderer<'_> {
     fn rule(&self, title: &str, right: &str) -> Line<'static> {
         // at least ` T ──`. a title too long even for that gets cut
         let room = self.width.saturating_sub(4);
-        let title = if Span::raw(title).width() > room {
+        let title = if str_width(title) > room {
             format!("{}…", cut(title, room.saturating_sub(1)).0.trim_end())
         } else {
             title.to_string()
         };
-        let used = Span::raw(title.as_str()).width() + 2;
+        let used = str_width(&title) + 2;
         // the count goes first when space runs out
-        let right_w = Span::raw(right).width() + 1;
+        let right_w = str_width(right) + 1;
         let right = if !right.is_empty() && used + 2 + right_w <= self.width {
             right
         } else {
@@ -360,12 +382,12 @@ impl Renderer<'_> {
     fn header(&mut self, p: &Page) {
         // a very long name would push the text off the page
         let max = (self.width / 2).saturating_sub(6).max(3);
-        let name = if Span::raw(p.name.as_str()).width() > max {
+        let name = if str_width(&p.name) > max {
             format!("{}…", cut(&p.name, max - 1).0)
         } else {
             p.name.clone()
         };
-        let k = Span::raw(name.as_str()).width();
+        let k = str_width(&name);
         let border = |s: String| self.span(s, Paint::Border);
         let side = format!("│{}│", " ".repeat(k + 4));
         let boxed: [Spans; 5] = [
@@ -384,10 +406,7 @@ impl Renderer<'_> {
         // the text beside the box starts on the name's row
         let mut text: Vec<Line<'static>> = Vec::new();
         let mut first = vec![self.span(p.name.clone(), Paint::Name)];
-        let summary = vec![Run {
-            text: p.description.clone(),
-            style: Style::Plain,
-        }];
+        let summary = vec![Run::plain(p.description.clone())];
         if !p.description.is_empty() {
             first.push(self.span(" · ", Paint::Muted));
         }
@@ -397,10 +416,7 @@ impl Renderer<'_> {
             "" => source,
             s => format!("{source} · section {s}"),
         };
-        let meta = vec![Run {
-            text: meta,
-            style: Style::Plain,
-        }];
+        let meta = vec![Run::plain(meta)];
         text.extend(self.wrap(&meta, vec![], 0, self.width - col, Some(Paint::Muted)));
 
         for i in 0..boxed.len().max(text.len() + 2) {
@@ -429,7 +445,7 @@ impl Renderer<'_> {
             let first_word = plain_line
                 .split_whitespace()
                 .next()
-                .map_or(0, |w| Span::raw(w).width());
+                .map_or(0, str_width);
             let hang = if lead > 0 {
                 at + lead + 4
             } else {
@@ -483,10 +499,7 @@ impl Renderer<'_> {
         let mut text = Text::new();
         for (i, item) in items.iter().enumerate() {
             if i > 0 {
-                text.push(Run {
-                    text: " · ".into(),
-                    style: Style::Plain,
-                });
+                text.push(Run::plain(" · "));
             }
             // `gzip(1)` on a section 1 page is just `gzip`
             let (name, style) = match item.strip_suffix(')').and_then(|i| i.split_once('(')) {
@@ -548,15 +561,10 @@ fn section_title(t: &str) -> String {
     if t.chars().any(char::is_lowercase) {
         return t.to_string();
     }
-    let lower = t.to_lowercase();
-    let mut c = lower.chars();
-    c.next()
-        .map(|f| f.to_uppercase().chain(c).collect())
-        .unwrap_or_default()
+    capitalize(&t.to_lowercase())
 }
 
-fn count_label(title: &str, blocks: &[Block]) -> String {
-    let n = tags_in(blocks);
+fn count_label(title: &str, n: usize) -> String {
     if n < 2 {
         return String::new();
     }
@@ -639,7 +647,7 @@ impl Renderer<'_> {
         let mw = l
             .items
             .iter()
-            .map(|i| Span::raw(plain(&i.tag)).width())
+            .map(|i| str_width(&plain(&i.tag)))
             .max()
             .unwrap_or(0);
         let mw = if mw == 0 { 0 } else { mw + 1 };
@@ -683,7 +691,7 @@ impl Renderer<'_> {
         let mut widths = vec![0; cols];
         for r in rows {
             for (i, c) in r.iter().enumerate() {
-                widths[i] = widths[i].max(Span::raw(plain(c)).width());
+                widths[i] = widths[i].max(str_width(&plain(c)));
             }
         }
         let fixed: usize = widths
@@ -698,10 +706,7 @@ impl Renderer<'_> {
                 let mut joined = Text::new();
                 for (i, c) in r.iter().enumerate() {
                     if i > 0 {
-                        joined.push(Run {
-                            text: "  ".into(),
-                            style: Style::Plain,
-                        });
+                        joined.push(Run::plain("  "));
                     }
                     joined.extend(c.iter().cloned());
                 }
@@ -716,10 +721,9 @@ impl Renderer<'_> {
                     c.iter()
                         .map(|run| self.span(run.text.clone(), Paint::Text(run.style))),
                 );
-                first.push(pad(widths[i] - Span::raw(plain(c)).width() + 2));
+                first.push(pad(widths[i] - str_width(&plain(c)) + 2));
             }
-            let empty = Text::new();
-            let tail = r.get(last).unwrap_or(&empty);
+            let tail = r.last().map_or(&[][..], Vec::as_slice);
             let lines = self.wrap(tail, first, ind + fixed, self.width, None);
             self.out.extend(lines);
         }
@@ -752,13 +756,25 @@ fn mode_prefix(t: &str) -> Option<(Vec<char>, usize)> {
 
 fn item_modes(item: &Item) -> Option<(Vec<char>, usize)> {
     match item.body.first() {
-        Some(Block::Para(t)) => mode_prefix(&plain(t)),
+        // a mode note starts with `(`: check that before building the whole text
+        Some(Block::Para(t))
+            if t.iter()
+                .find(|r| !r.text.is_empty())
+                .is_some_and(|r| r.text.starts_with('(')) =>
+        {
+            mode_prefix(&plain(t))
+        }
         _ => None,
     }
 }
 
-// splits a list by mode, "Any mode" first. one group back means no modes
+// splits a list by mode, "Any mode" first. fewer than two groups back means
+// there's nothing to split
 fn mode_groups(items: &[Item]) -> Vec<(String, Vec<Item>)> {
+    // most lists have no modes: skip cloning every item
+    if !items.iter().any(|i| item_modes(i).is_some()) {
+        return Vec::new();
+    }
     let mut groups: Vec<(Vec<char>, Vec<Item>)> = vec![(Vec::new(), Vec::new())];
     for item in items {
         let (modes, item) = match item_modes(item) {
@@ -936,10 +952,7 @@ mod tests {
     use super::*;
 
     fn text(s: &str) -> Text {
-        vec![Run {
-            text: s.into(),
-            style: Style::Plain,
-        }]
+        vec![Run::plain(s)]
     }
 
     fn strs(lines: &[Line]) -> Vec<String> {

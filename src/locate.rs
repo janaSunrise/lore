@@ -195,7 +195,7 @@ impl ManPath {
                 let Ok(entries) = fs::read_dir(dir.join(format!("man{c}"))) else {
                     continue;
                 };
-                let mut hits: Vec<PathBuf> = entries
+                let first = entries
                     .flatten()
                     .filter(|e| {
                         e.file_name()
@@ -203,10 +203,9 @@ impl ManPath {
                             .is_some_and(|f| f.starts_with(&prefix))
                     })
                     .map(|e| e.path())
-                    .collect();
-                hits.sort();
-                if let Some(p) = hits.into_iter().next() {
-                    return Some(p);
+                    .min();
+                if first.is_some() {
+                    return first;
                 }
             }
         }
@@ -381,7 +380,7 @@ fn resolve_so(from: &Path, target: &str) -> Result<PathBuf> {
         .flatten()
         .map(|base| base.join(target))
         .flat_map(|p| {
-            [PathBuf::from(format!("{}.gz", p.display())), p]
+            [p.with_added_extension("gz"), p]
                 .into_iter()
                 .rev()
         })

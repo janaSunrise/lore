@@ -1,13 +1,14 @@
 // the mdoc parser against real bsd pages. expected strings were checked
 // against mandoc's own rendering of the same files
 
+mod common;
+
+use common::{fixture, synopsis};
 use lore::page::{Block, ListKind, Page, Style, plain};
 use lore::{mdoc, roff};
 
 fn parse(name: &str) -> Page {
-    let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
-    let src = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let lines = roff::read(&src);
+    let lines = roff::read(&fixture(name));
     assert!(mdoc::detect(&lines), "{name} should be mdoc");
     mdoc::parse(&lines)
 }
@@ -61,10 +62,6 @@ fn section_text(p: &Page, section: &str) -> String {
     let mut out = String::new();
     walk(&p.section(section).unwrap().blocks, &mut out);
     out
-}
-
-fn synopsis(p: &Page) -> Vec<String> {
-    p.synopsis().iter().map(|t| plain(t)).collect()
 }
 
 #[test]

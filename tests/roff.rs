@@ -1,18 +1,14 @@
 // the roff reader against real pages from tests/fixtures
 
-use lore::roff::{self, Fonts, Line};
+mod common;
 
-const FIXTURES: &[&str] = &["tar.1", "ls.1", "find.1", "git.1", "config_data.1"];
+use common::{FIXTURES, fixture};
+use lore::roff::{self, Fonts, Line};
 
 // requests the reader is supposed to eat
 const READER_ONLY: &[&str] = &[
     "ds", "as", "de", "am", "ig", "rm", "rn", "als", "nr", "rr", "if", "ie", "el", "tr", "so",
 ];
-
-fn fixture(name: &str) -> String {
-    let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
-}
 
 // `\e` prints a real backslash (find's examples, git's windows pipe path).
 // swap it for a marker so any backslash left in the output is an escape we missed

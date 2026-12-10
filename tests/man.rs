@@ -1,11 +1,13 @@
 // the man(7) parser against real pages: git (docbook) and config_data (pod2man).
 // expected strings were checked against mandoc's rendering of the same files
 
+mod common;
+
+use common::{fixture, synopsis};
 use lore::page::{Block, ListKind, Page, plain};
 
 fn parse(name: &str) -> Page {
-    let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
-    let src = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let src = fixture(name);
     assert!(
         !lore::mdoc::detect(&lore::roff::read(&src)),
         "{name} should be man(7)"
@@ -38,7 +40,7 @@ fn git_header() {
 
 #[test]
 fn git_synopsis() {
-    let syn: Vec<String> = parse("git.1").synopsis().iter().map(|t| plain(t)).collect();
+    let syn = synopsis(&parse("git.1"));
     assert_eq!(syn.len(), 6);
     assert_eq!(
         syn[0],
@@ -119,7 +121,7 @@ fn pod2man_page() {
         "Query or change configuration of Perl modules"
     );
     assert_eq!(p.source.as_deref(), Some("perl v5.34.0"));
-    let syn: Vec<String> = p.synopsis().iter().map(|t| plain(t)).collect();
+    let syn = synopsis(&p);
     assert_eq!(syn[1], "  config_data --module Foo::Bar --feature bazzable");
 
     let l = first_list(&p, "USAGE");
@@ -140,11 +142,7 @@ fn pod2man_page() {
 
 #[test]
 fn parsing_is_fast() {
-    let src = std::fs::read_to_string(format!(
-        "{}/tests/fixtures/git.1",
-        env!("CARGO_MANIFEST_DIR")
-    ))
-    .unwrap();
+    let src = fixture("git.1");
     let t = std::time::Instant::now();
     lore::parse(&src);
     // debug build; release is far quicker
