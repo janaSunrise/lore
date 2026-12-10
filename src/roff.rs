@@ -183,7 +183,7 @@ impl Reader {
             n if OWN_REQUESTS.contains(&n) => {}
             n => {
                 // `'br\}`: the `\}` closes a running block, it's not an arg
-                let args = split_args(&self.finish(&after.replace("\\}", "")));
+                let args = self.args(&after.replace("\\}", ""));
                 match self.macros.get(n) {
                     Some(body) if depth < MAX_DEPTH => {
                         let body = body.clone();
@@ -200,6 +200,21 @@ impl Reader {
             }
         }
         next
+    }
+
+    // split first, then fill in strings: a `"` that comes out of `\*q` is a
+    // plain char, not quoting. `\$*`/`\$@` stand for several args, so those get re-split
+    fn args(&self, raw: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for a in split_args(raw) {
+            let v = self.finish(&a);
+            if a.contains("\\$*") || a.contains("\\$@") {
+                out.extend(split_args(&v));
+            } else {
+                out.push(v);
+            }
+        }
+        out
     }
 
     fn request(&mut self, name: &str, args: Vec<String>) {
@@ -561,6 +576,11 @@ fn split_args(s: &str) -> Vec<String> {
                     i += 1;
                 }
             }
+        }
+        // mdoc treats a bare `(` `.` `|` ... arg as punctuation, but a quoted one
+        // is just text. `\&` keeps it text without changing how it looks
+        if quoted && a.chars().count() == 1 && "([.,:;)]?!|".contains(a.as_str()) {
+            a.insert_str(0, "\\&");
         }
         args.push(a);
     }

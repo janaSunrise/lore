@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use lore::locate::{ManPath, read_page};
+use lore::mdoc;
 use lore::roff::{self, Fonts, Line};
 
 // escapes `inline` knows. anything else after a `\` gets tallied
@@ -81,6 +82,7 @@ fn every_page_on_this_machine() {
     let mut unknown_escapes: BTreeMap<char, (usize, String)> = BTreeMap::new();
     let mut unknown_specials: BTreeMap<String, (usize, String)> = BTreeMap::new();
     let mut slowest = (Duration::ZERO, PathBuf::new());
+    let (mut mdoc_pages, mut empty_mdoc) = (0, Vec::new());
     let start = Instant::now();
 
     panic::set_hook(Box::new(|_| {}));
@@ -95,6 +97,7 @@ fn every_page_on_this_machine() {
         let t = Instant::now();
         let result = panic::catch_unwind(|| {
             let lines = roff::read(&src);
+            let page = mdoc::detect(&lines).then(|| mdoc::parse(&lines));
             let mut fonts = Fonts::default();
             let mut emitted = Vec::new();
             for line in &lines {
@@ -111,16 +114,23 @@ fn every_page_on_this_machine() {
                     }
                 }
             }
-            emitted
+            (emitted, page)
         });
         let took = t.elapsed();
         if took > slowest.0 {
             slowest = (took, path.clone());
         }
-        let Ok(emitted) = result else {
+        let Ok((emitted, page)) = result else {
             panics.push(path.display().to_string());
             continue;
         };
+        if let Some(p) = page {
+            mdoc_pages += 1;
+            // parsed, but nothing came out: a sign the parser lost the plot
+            if p.name.is_empty() || p.sections.is_empty() {
+                empty_mdoc.push(path.display().to_string());
+            }
+        }
 
         let (mut esc, mut spec) = (Vec::new(), Vec::new());
         for line in &emitted {
@@ -154,6 +164,10 @@ fn every_page_on_this_machine() {
     println!("read errors: {}", read_errors.len());
     for e in read_errors.iter().take(5) {
         println!("  {e}");
+    }
+    println!("mdoc pages: {mdoc_pages}, parsed to nothing: {}", empty_mdoc.len());
+    for p in empty_mdoc.iter().take(10) {
+        println!("  {p}");
     }
     println!("panics: {}", panics.len());
     for p in panics.iter().take(10) {

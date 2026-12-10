@@ -1,0 +1,282 @@
+//! the parsed page. both parsers (mdoc, man) produce this and the renderer draws it
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Style {
+    Plain,
+    Bold,
+    Italic,
+    Mono,
+    // the rest come from mdoc, which says what a word *is*
+    Cmd,      // Nm Cm Ic
+    Flag,     // Fl
+    Arg,      // Ar Fa Va
+    Path,     // Pa
+    Env,      // Ev
+    Literal,  // Li Ql Dv Er Ad Cd Fd In Ms
+    Emphasis, // Em
+    Strong,   // Sy
+    Ref,      // Xr Sx
+    Link,     // Lk Mt
+    Func,     // Fn Fo
+    Type,     // Ft Vt
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Run {
+    pub text: String,
+    pub style: Style,
+}
+
+/// styled text. `\n` in a run is a forced line break, `\u{a0}` a non-breaking space
+pub type Text = Vec<Run>;
+
+pub fn plain(t: &[Run]) -> String {
+    t.iter().map(|r| r.text.as_str()).collect()
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Page {
+    /// first name in NAME, e.g. `tar`
+    pub name: String,
+    /// every name in NAME (`ls`, or `bzip2, bunzip2, bzcat`)
+    pub names: Vec<String>,
+    pub section: String,
+    /// the one-liner after the dash in NAME
+    pub description: String,
+    pub date: Option<String>,
+    /// where it's from: `macOS 15`, `Git 2.56.1`. none when the page doesn't say
+    pub source: Option<String>,
+    /// `General Commands Manual`, `Git Manual`
+    pub manual: Option<String>,
+    /// every section but NAME, in order
+    pub sections: Vec<Section>,
+}
+
+impl Page {
+    pub fn section(&self, title: &str) -> Option<&Section> {
+        self.sections
+            .iter()
+            .find(|s| s.title.eq_ignore_ascii_case(title))
+    }
+
+    /// usage lines from SYNOPSIS, one per paragraph or literal line
+    pub fn synopsis(&self) -> Vec<Text> {
+        let mut out = Vec::new();
+        for b in self
+            .section("SYNOPSIS")
+            .map(|s| &s.blocks[..])
+            .unwrap_or_default()
+        {
+            match b {
+                Block::Para(t) => out.push(t.clone()),
+                Block::Literal(lines) => out.extend(lines.iter().cloned()),
+                _ => {}
+            }
+        }
+        out
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Section {
+    pub title: String,
+    pub blocks: Vec<Block>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Block {
+    Para(Text),
+    /// keep line breaks and spacing: code, examples
+    Literal(Vec<Text>),
+    Indented(Vec<Block>),
+    List(List),
+    /// rows of cells
+    Table(Vec<Vec<Text>>),
+    /// a subsection title (`.Ss`, `.SS`)
+    Heading(Text),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct List {
+    pub kind: ListKind,
+    pub items: Vec<Item>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListKind {
+    /// a term and its description: options, flags, keys
+    Tag,
+    Bullet,
+    Dash,
+    Enum,
+    /// no marker at all
+    Plain,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item {
+    /// the term for tag lists, the marker (`•`, `1.`) otherwise
+    pub tag: Text,
+    pub body: Vec<Block>,
+}
+
+/// builds a [`Text`] word by word, with roff-ish spacing: a space between
+/// words unless told to glue them, no space before closing punctuation.
+#[derive(Debug, Clone)]
+pub(crate) struct TextBuf {
+    text: Text,
+    glue: bool,
+    /// the first thing in here attaches to whatever comes before it (`.Ac` -> `⟩`)
+    lead_glue: bool,
+    /// `.Sm off` turns spacing off
+    pub spacing: bool,
+}
+
+impl Default for TextBuf {
+    fn default() -> Self {
+        TextBuf {
+            text: Vec::new(),
+            glue: false,
+            lead_glue: false,
+            spacing: true,
+        }
+    }
+}
+
+impl TextBuf {
+    pub fn with_spacing(spacing: bool) -> Self {
+        TextBuf {
+            spacing,
+            ..TextBuf::default()
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.text.is_empty()
+    }
+
+    pub fn take(&mut self) -> Text {
+        self.glue = false;
+        self.lead_glue = false;
+        std::mem::take(&mut self.text)
+    }
+
+    /// appends as-is, no spacing logic
+    pub fn push(&mut self, s: &str, style: Style) {
+        if s.is_empty() {
+            return;
+        }
+        match self.text.last_mut() {
+            Some(last) if last.style == style => last.text.push_str(s),
+            _ => self.text.push(Run {
+                text: s.into(),
+                style,
+            }),
+        }
+    }
+
+    fn space(&mut self) {
+        if self.text.is_empty() {
+            return;
+        }
+        if !self.glue && self.spacing {
+            self.push(" ", Style::Plain);
+        }
+    }
+
+    /// a word, spaced from the one before
+    pub fn word(&mut self, s: &str, style: Style) {
+        if s.is_empty() {
+            return;
+        }
+        self.space();
+        self.push(s, style);
+        self.glue = false;
+    }
+
+    /// closing punctuation: `.` `,` `)` — no space before
+    pub fn close(&mut self, s: &str, style: Style) {
+        if self.text.is_empty() {
+            self.lead_glue = true;
+        }
+        self.push(s, style);
+        self.glue = false;
+    }
+
+    /// opening punctuation: `(` `[` — no space after
+    pub fn open(&mut self, s: &str, style: Style) {
+        self.word(s, style);
+        self.glue = true;
+    }
+
+    /// the next word attaches without a space
+    pub fn glue(&mut self) {
+        self.glue = true;
+    }
+
+    /// adds a whole line's worth of text (another buffer or a text line)
+    pub fn append(&mut self, other: TextBuf) {
+        if other.is_empty() {
+            self.glue |= other.glue;
+            return;
+        }
+        if !other.lead_glue {
+            self.space();
+        }
+        for r in other.text {
+            self.push(&r.text, r.style);
+        }
+        self.glue = other.glue;
+    }
+
+    pub fn append_runs(&mut self, runs: Text, then_glue: bool) {
+        let mut b = TextBuf::with_spacing(self.spacing);
+        b.text = runs;
+        b.glue = then_glue;
+        self.append(b);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spacing_rules() {
+        let mut b = TextBuf::default();
+        b.word("a", Style::Flag);
+        b.word("b", Style::Arg);
+        b.close(",", Style::Plain);
+        b.open("[", Style::Plain);
+        b.word("c", Style::Plain);
+        b.close("]", Style::Plain);
+        b.glue();
+        b.word("d", Style::Plain);
+        assert_eq!(plain(&b.take()), "a b, [c]d");
+    }
+
+    #[test]
+    fn same_style_runs_merge() {
+        let mut b = TextBuf::default();
+        b.word("x", Style::Plain);
+        b.word("y", Style::Plain);
+        b.word("-z", Style::Flag);
+        let t = b.take();
+        assert_eq!(t.len(), 2);
+        assert_eq!(t[0].text, "x y ");
+    }
+
+    #[test]
+    fn append_keeps_glue_and_lead_glue() {
+        let mut a = TextBuf::default();
+        a.word("[", Style::Plain);
+        a.glue();
+        let mut line = TextBuf::default();
+        line.word("x", Style::Plain);
+        a.append(line);
+        let mut close = TextBuf::default();
+        close.close("]", Style::Plain);
+        a.append(close);
+        assert_eq!(plain(&a.take()), "[x]");
+    }
+}
