@@ -107,7 +107,7 @@ impl Reader {
         let Some(rest) = line.strip_prefix(['.', '\'']) else {
             // `\}` closes a block we're running in: nothing to do. a line that
             // was only that isn't a blank line
-            let stripped = line.replace("\\}", "");
+            let stripped = strip_close(line);
             if stripped.trim().is_empty() {
                 if stripped.len() == line.len() {
                     self.request("sp", Vec::new());
@@ -183,7 +183,7 @@ impl Reader {
             n if OWN_REQUESTS.contains(&n) => {}
             n => {
                 // `'br\}`: the `\}` closes a running block, it's not an arg
-                let args = self.args(&after.replace("\\}", ""));
+                let args = self.args(&strip_close(after));
                 match self.macros.get(n) {
                     Some(body) if depth < MAX_DEPTH => {
                         let body = body.clone();
@@ -521,6 +521,28 @@ fn brace_delta(s: &str) -> i32 {
         }
     }
     d
+}
+
+// drops each `\}`, but not the `}` of an escaped backslash (`\\}`).
+// steps over escapes two bytes at a time like brace_delta
+fn strip_close(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('}') => {}
+            Some(n) => {
+                out.push(c);
+                out.push(n);
+            }
+            None => out.push(c),
+        }
+    }
+    out
 }
 
 // `..` ends `.de` and `.ig` by default; `.de X end` ends at `.end`
@@ -1352,6 +1374,8 @@ mod tests {
         assert_eq!(shown(src), ["a"]);
         // one-line block
         assert_eq!(shown(".if t \\{ hidden \\}\nshown\n"), ["shown"]);
+        // an escaped backslash keeps the brace after it
+        assert_eq!(shown("a\\\\}b\n"), ["a\\}b"]);
     }
 
     #[test]

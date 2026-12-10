@@ -15,9 +15,12 @@ use crate::render::{self, Doc, Paint, Theme};
 /// widest the text gets
 pub const MAX_WIDTH: usize = 100;
 
-pub fn run(page: &Page, theme: &Theme) -> io::Result<()> {
+/// `width` pins the layout width (MANWIDTH); it still never goes past the terminal
+pub fn run(page: &Page, theme: &Theme, width: Option<usize>) -> io::Result<()> {
     let mut terminal = ratatui::init();
-    let result = Pager::new(page, theme).run(&mut terminal);
+    let mut pager = Pager::new(page, theme);
+    pager.fixed = width;
+    let result = pager.run(&mut terminal);
     ratatui::restore();
     result
 }
@@ -43,6 +46,8 @@ struct Pager<'a> {
     text: Vec<String>,
     // what `doc` was laid out for, and how many text rows fit
     width: usize,
+    // MANWIDTH, if set
+    fixed: Option<usize>,
     rows: usize,
     top: usize,
     // `/` pressed: the query being typed
@@ -63,6 +68,7 @@ impl<'a> Pager<'a> {
             },
             text: Vec::new(),
             width: 0,
+            fixed: None,
             rows: 1,
             top: 0,
             typing: None,
@@ -89,7 +95,8 @@ impl<'a> Pager<'a> {
     // lays the page out again when the width changes, keeping the spot
     fn layout(&mut self, cols: u16, height: u16) {
         self.rows = (height as usize).saturating_sub(2).max(1);
-        let width = (cols as usize).min(MAX_WIDTH);
+        let cols = cols as usize;
+        let width = self.fixed.map_or(cols.min(MAX_WIDTH), |w| w.min(cols));
         if width != self.width {
             let at = self.top as f64 / self.doc.lines.len().max(1) as f64;
             self.doc = render::page(self.page, width, self.theme);
@@ -143,7 +150,11 @@ impl<'a> Pager<'a> {
                     self.typing = None;
                     self.search(q);
                 }
+                // ctrl-c drops the search like in less
                 KeyCode::Esc => self.typing = None,
+                KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => {
+                    self.typing = None
+                }
                 KeyCode::Backspace => {
                     if buf.pop().is_none() {
                         self.typing = None;
@@ -456,6 +467,29 @@ mod tests {
         assert_eq!(p.top, p.doc.lines.len() - 22);
         press(&mut p, "<");
         assert_eq!(p.top, 0);
+    }
+
+    #[test]
+    fn ctrl_c_drops_the_search_being_typed() {
+        let (page, theme) = (tar(), Theme::default());
+        let mut p = Pager::new(&page, &theme);
+        p.layout(80, 24);
+        press(&mut p, "/cpio");
+        let step = p.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+        assert_eq!(step, Step::Go);
+        assert_eq!(p.typing, None);
+        assert!(p.hits.is_empty());
+    }
+
+    #[test]
+    fn manwidth_sets_the_width_up_to_the_terminal() {
+        let (page, theme) = (tar(), Theme::default());
+        let mut p = Pager::new(&page, &theme);
+        p.fixed = Some(60);
+        p.layout(100, 24);
+        assert_eq!(p.width, 60);
+        p.layout(50, 24);
+        assert_eq!(p.width, 50);
     }
 
     #[test]

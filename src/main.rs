@@ -52,7 +52,7 @@ fn run(cli: &Cli) -> Result<()> {
     let page = lore::parse(&source.text);
     let tty = io::stdout().is_terminal();
     if tty && !cli.plain {
-        return Ok(pager::run(&page, &theme::pick())?);
+        return Ok(pager::run(&page, &theme::pick(), manwidth())?);
     }
     // colours only when a person is looking; a pipe gets plain text
     let theme = if tty {
@@ -68,10 +68,18 @@ fn run(cli: &Cli) -> Result<()> {
     })
 }
 
-// MANWIDTH wins like in man, then the terminal, then COLUMNS, then 80
+fn env_width(v: &str) -> Option<usize> {
+    std::env::var(v).ok()?.parse().ok()
+}
+
+fn manwidth() -> Option<usize> {
+    env_width("MANWIDTH")
+}
+
+// MANWIDTH wins like in man, then the terminal, then COLUMNS, then 80.
+// the pager gets MANWIDTH too, see pager::run
 fn width() -> usize {
-    let env = |v: &str| std::env::var(v).ok()?.parse::<usize>().ok();
-    if let Some(w) = env("MANWIDTH") {
+    if let Some(w) = manwidth() {
         return w;
     }
     if io::stdout().is_terminal()
@@ -79,7 +87,7 @@ fn width() -> usize {
     {
         return (cols as usize).min(pager::MAX_WIDTH);
     }
-    env("COLUMNS").unwrap_or(80)
+    env_width("COLUMNS").unwrap_or(80)
 }
 
 // a closed pipe (`lore -w tar | head`) isn't an error

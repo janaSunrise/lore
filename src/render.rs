@@ -157,6 +157,19 @@ fn width_of(spans: &[Span]) -> usize {
 }
 
 // the first `n` columns of a word, and the rest
+// the longest start of `s` that fits in `n` columns. counts columns, not
+// chars, so wide (cjk) text gets cut short enough too
+fn cut(s: &str, n: usize) -> String {
+    let mut left = n;
+    s.chars()
+        .map_while(|c| {
+            let cw = Span::raw(c.to_string()).width();
+            left = left.checked_sub(cw)?;
+            Some(c)
+        })
+        .collect()
+}
+
 fn split_at_width(w: Spans, n: usize) -> (Spans, Spans) {
     let (mut head, mut tail) = (Vec::new(), Vec::new());
     let mut left = n;
@@ -292,8 +305,7 @@ impl Renderer<'_> {
         // at least ` T ──`. a title too long even for that gets cut
         let room = self.width.saturating_sub(4);
         let title = if Span::raw(title).width() > room {
-            let cut: String = title.chars().take(room.saturating_sub(1)).collect();
-            format!("{}…", cut.trim_end())
+            format!("{}…", cut(title, room.saturating_sub(1)).trim_end())
         } else {
             title.to_string()
         };
@@ -353,8 +365,7 @@ impl Renderer<'_> {
         // a very long name would push the text off the page
         let max = (self.width / 2).saturating_sub(6).max(3);
         let name = if Span::raw(p.name.as_str()).width() > max {
-            let cut: String = p.name.chars().take(max - 1).collect();
-            format!("{cut}…")
+            format!("{}…", cut(&p.name, max - 1))
         } else {
             p.name.clone()
         };
@@ -1032,6 +1043,9 @@ mod tests {
             strs(&[r.rule("A title much too long for thirty", "")]),
             [" A title much too long for… ──"]
         );
+        // wide chars get cut by columns, so the rule still fits
+        let l = strs(&[r.rule(&"漢".repeat(20), "")]);
+        assert_eq!(Span::raw(l[0].as_str()).width(), 30, "{l:?}");
     }
 
     #[test]
