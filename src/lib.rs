@@ -2,6 +2,7 @@ pub mod locate;
 pub mod man;
 pub mod mdoc;
 pub mod page;
+pub mod render;
 pub mod roff;
 
 /// roff source to a page, picking mdoc or man(7)

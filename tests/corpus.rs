@@ -1,4 +1,4 @@
-// parses every man page on this machine. slow and depends on what's
+// parses and renders every man page on this machine. slow and depends on what's
 // installed, so it's opt-in:
 //   cargo test --release --test corpus -- --ignored --nocapture
 
@@ -44,7 +44,11 @@ fn every_page_on_this_machine() {
             continue;
         };
         let t = Instant::now();
-        let result = panic::catch_unwind(|| lore::parse(&src.text));
+        let result = panic::catch_unwind(|| {
+            let page = lore::parse(&src.text);
+            lore::render::page(&page, 80, &lore::render::Theme::default());
+            page
+        });
         if t.elapsed() > slowest.0 {
             slowest = (t.elapsed(), path.clone());
         }

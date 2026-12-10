@@ -7,4 +7,6 @@ license = "Apache-2.0"
 [dependencies]
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
+crossterm = "0.29.0"
 flate2 = "1.1.11"
+ratatui = "0.30.2"

@@ -1,10 +1,11 @@
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, anyhow};
 use clap::Parser;
 
 use lore::locate::{ManPath, Query, read_page};
+use lore::render;
 
 #[derive(Parser)]
 #[command(version)]
@@ -16,6 +17,10 @@ struct Cli {
     /// print where the page lives instead of showing it
     #[arg(short = 'w', long = "where")]
     where_: bool,
+
+    /// print the whole page instead of opening the pager
+    #[arg(long)]
+    plain: bool,
 }
 
 fn main() -> ExitCode {
@@ -44,7 +49,28 @@ fn run(cli: &Cli) -> Result<()> {
         // like `man -w`: print the real page, not the .so stub pointing at it
         return emit(&format!("{}\n", source.path.display()));
     }
-    bail!("rendering isn't built yet. use -w to print where the page is")
+    // no pager yet, so everything prints plain. `--plain` keeps it that way later
+    let _ = cli.plain;
+    let page = lore::parse(&source.text);
+    let lines = render::page(&page, width(), &render::Theme::default());
+    emit(&render::to_plain(&lines))
+}
+
+// longest line we'll lay out on a wide terminal; past this, text gets hard to read
+const MAX_WIDTH: usize = 100;
+
+// MANWIDTH wins like in man, then the terminal, then COLUMNS, then 80
+fn width() -> usize {
+    let env = |v: &str| std::env::var(v).ok()?.parse::<usize>().ok();
+    if let Some(w) = env("MANWIDTH") {
+        return w;
+    }
+    if io::stdout().is_terminal()
+        && let Ok((cols, _)) = crossterm::terminal::size()
+    {
+        return (cols as usize).min(MAX_WIDTH);
+    }
+    env("COLUMNS").unwrap_or(80)
 }
 
 // a closed pipe (`lore -w tar | head`) isn't an error
