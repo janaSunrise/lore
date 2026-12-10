@@ -16,10 +16,6 @@ struct Cli {
     /// print where the page lives instead of showing it
     #[arg(short = 'w', long = "where")]
     where_: bool,
-
-    /// print the raw roff source
-    #[arg(long)]
-    source: bool,
 }
 
 fn main() -> ExitCode {
@@ -48,13 +44,10 @@ fn run(cli: &Cli) -> Result<()> {
         // like `man -w`: print the real page, not the .so stub pointing at it
         return emit(&format!("{}\n", source.path.display()));
     }
-    if cli.source {
-        return emit(&source.text);
-    }
-    bail!("rendering isn't built yet. use -w to print where the page is, or --source to print it")
+    bail!("rendering isn't built yet. use -w to print where the page is")
 }
 
-// a closed pipe (`lore --source tar | head`) isn't an error
+// a closed pipe (`lore -w tar | head`) isn't an error
 fn emit(text: &str) -> Result<()> {
     match io::stdout().lock().write_all(text.as_bytes()) {
         Err(e) if e.kind() != io::ErrorKind::BrokenPipe => Err(e.into()),
