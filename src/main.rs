@@ -5,7 +5,7 @@ use anyhow::{Result, anyhow};
 use clap::Parser;
 
 use lore::locate::{ManPath, Query, read_page};
-use lore::render;
+use lore::{pager, render, theme};
 
 #[derive(Parser)]
 #[command(version)]
@@ -49,15 +49,24 @@ fn run(cli: &Cli) -> Result<()> {
         // like `man -w`: print the real page, not the .so stub pointing at it
         return emit(&format!("{}\n", source.path.display()));
     }
-    // no pager yet, so everything prints plain. `--plain` keeps it that way later
-    let _ = cli.plain;
     let page = lore::parse(&source.text);
-    let lines = render::page(&page, width(), &render::Theme::default());
-    emit(&render::to_plain(&lines))
+    let tty = io::stdout().is_terminal();
+    if tty && !cli.plain {
+        return Ok(pager::run(&page, &theme::pick())?);
+    }
+    // colours only when a person is looking; a pipe gets plain text
+    let theme = if tty {
+        theme::pick()
+    } else {
+        render::Theme::default()
+    };
+    let doc = render::page(&page, width(), &theme);
+    emit(&if tty {
+        render::to_ansi(&doc.lines)
+    } else {
+        render::to_plain(&doc.lines)
+    })
 }
-
-// longest line we'll lay out on a wide terminal; past this, text gets hard to read
-const MAX_WIDTH: usize = 100;
 
 // MANWIDTH wins like in man, then the terminal, then COLUMNS, then 80
 fn width() -> usize {
@@ -68,7 +77,7 @@ fn width() -> usize {
     if io::stdout().is_terminal()
         && let Ok((cols, _)) = crossterm::terminal::size()
     {
-        return (cols as usize).min(MAX_WIDTH);
+        return (cols as usize).min(pager::MAX_WIDTH);
     }
     env("COLUMNS").unwrap_or(80)
 }

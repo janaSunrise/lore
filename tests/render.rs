@@ -17,7 +17,7 @@ fn theme() -> Theme {
 fn render(name: &str, width: usize) -> Vec<Line<'static>> {
     let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
     let src = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    render::page(&lore::parse(&src), width, &theme())
+    render::page(&lore::parse(&src), width, &theme()).lines
 }
 
 fn text(l: &Line) -> String {
@@ -69,7 +69,7 @@ fn tar_layout() {
     assert!(out.contains("\n     tar -czf file.tar.gz source.c source.h"));
     assert!(out.contains("\n     or more traditionally"));
 
-    // p2 options grouped by mode, prefix gone
+    // options grouped by mode, prefix gone
     assert!(out.contains("   Any mode\n"));
     assert!(out.contains("   -c mode\n"));
     assert!(out.contains("     -J, --xz\n         Compress the resulting archive with xz(1)."));

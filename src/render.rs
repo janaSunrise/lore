@@ -1,10 +1,10 @@
-//! turns a page into lines for the terminal: the header, the common
-//! examples, then every section. builds ratatui lines, so the pager can draw
-//! the same thing later. a theme says what each kind of text looks like.
+//! turns a page into lines: the header, the common examples, then every
+//! section. a theme says what each kind of text looks like.
 
 use std::collections::HashMap;
+use std::fmt::Write;
 
-use ratatui::style::Style as Look;
+use ratatui::style::{Color, Modifier, Style as Look};
 use ratatui::text::{Line, Span};
 
 use crate::page::{Block, Item, List, ListKind, Page, Run, Style, Text, plain};
@@ -20,6 +20,12 @@ pub enum Paint {
     Muted,
     Number,
     Code,
+    Name,
+    // the pager's own bits
+    Badge,
+    Key,
+    Match,
+    Current,
 }
 
 /// paint -> look. anything missing is drawn plain
@@ -34,6 +40,60 @@ impl Theme {
     }
 }
 
+/// a rendered page, plus where each section starts so the pager can jump
+pub struct Doc {
+    pub lines: Vec<Line<'static>>,
+    pub anchors: Vec<Anchor>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Anchor {
+    pub title: String,
+    pub line: usize,
+    // tag items in the section, to find the options when there's no OPTIONS
+    pub tags: usize,
+}
+
+/// with escape codes for the colours, for `--plain` on a terminal
+pub fn to_ansi(lines: &[Line]) -> String {
+    use crossterm::style::{Attribute, ContentStyle, StyledContent};
+    let mut out = String::new();
+    for l in lines {
+        // trailing padding draws nothing, so it goes
+        let end = l
+            .spans
+            .iter()
+            .rposition(|s| !s.content.trim().is_empty() || s.style.bg.is_some());
+        for s in &l.spans[..end.map_or(0, |e| e + 1)] {
+            let mut cs = ContentStyle::new();
+            cs.foreground_color = s.style.fg.and_then(term_color);
+            cs.background_color = s.style.bg.and_then(term_color);
+            for (m, a) in [
+                (Modifier::BOLD, Attribute::Bold),
+                (Modifier::ITALIC, Attribute::Italic),
+                (Modifier::UNDERLINED, Attribute::Underlined),
+                (Modifier::DIM, Attribute::Dim),
+            ] {
+                if s.style.add_modifier.contains(m) {
+                    cs.attributes.set(a);
+                }
+            }
+            let _ = write!(out, "{}", StyledContent::new(cs, s.content.as_ref()));
+        }
+        out.push('\n');
+    }
+    out
+}
+
+fn term_color(c: Color) -> Option<crossterm::style::Color> {
+    use crossterm::style::Color as C;
+    Some(match c {
+        Color::Rgb(r, g, b) => C::Rgb { r, g, b },
+        Color::Indexed(i) => C::AnsiValue(i),
+        _ => return None,
+    })
+}
+
 pub fn to_plain(lines: &[Line]) -> String {
     let mut out = String::new();
     for l in lines {
@@ -44,9 +104,10 @@ pub fn to_plain(lines: &[Line]) -> String {
     out
 }
 
-pub fn page(p: &Page, width: usize, theme: &Theme) -> Vec<Line<'static>> {
+pub fn page(p: &Page, width: usize, theme: &Theme) -> Doc {
     let mut r = Renderer {
         out: Vec::new(),
+        anchors: Vec::new(),
         width: width.max(40),
         tight: false,
         theme,
@@ -63,10 +124,21 @@ pub fn page(p: &Page, width: usize, theme: &Theme) -> Vec<Line<'static>> {
         if (is("SYNOPSIS") && has_synopsis) || (is("EXAMPLES") && !examples.is_empty()) {
             continue;
         }
-        r.section(&section_title(&s.title), &count_label(&s.title, &s.blocks));
+        if is("SEE ALSO") && r.see_also(p, &s.blocks) {
+            continue;
+        }
+        let tags = tags_in(&s.blocks);
+        r.section(
+            &section_title(&s.title),
+            &count_label(&s.title, &s.blocks),
+            tags,
+        );
         r.blocks(&s.blocks, IND);
     }
-    r.out
+    Doc {
+        lines: r.out,
+        anchors: r.anchors,
+    }
 }
 
 // where section content starts
@@ -120,6 +192,7 @@ fn blank(l: &Line) -> bool {
 
 struct Renderer<'t> {
     out: Vec<Line<'static>>,
+    anchors: Vec<Anchor>,
     width: usize,
     // the next block sits right under a tag, no blank line before it
     tight: bool,
@@ -274,7 +347,7 @@ fn os_name() -> &'static str {
 const EDGE: usize = 2;
 
 impl Renderer<'_> {
-    // b3: the name in a box, `name · summary` and `source · section` beside
+    // the name in a box, `name · summary` and `source · section` beside
     // it, then the usage lines at full width
     fn header(&mut self, p: &Page) {
         // a very long name would push the text off the page
@@ -293,7 +366,7 @@ impl Renderer<'_> {
             vec![border(side.clone())],
             vec![
                 border("│  ".into()),
-                self.span(name, Paint::Title),
+                self.span(name, Paint::Name),
                 border("  │".into()),
             ],
             vec![border(side)],
@@ -303,7 +376,7 @@ impl Renderer<'_> {
 
         // the text beside the box starts on its second row
         let mut text: Vec<Line<'static>> = Vec::new();
-        let mut first = vec![self.span(p.name.clone(), Paint::Title)];
+        let mut first = vec![self.span(p.name.clone(), Paint::Name)];
         let summary = vec![Run {
             text: p.description.clone(),
             style: Style::Plain,
@@ -368,11 +441,78 @@ impl Renderer<'_> {
     }
 
     // a section rule; what follows sits right under it
-    fn section(&mut self, title: &str, right: &str) {
+    fn section(&mut self, title: &str, right: &str, tags: usize) {
         self.gap();
+        self.anchors.push(Anchor {
+            title: title.to_string(),
+            line: self.out.len(),
+            tags,
+        });
         let rule = self.rule(title, right);
         self.out.push(rule);
         self.tight = true;
+    }
+
+    // `see also gzip · zstd · cpio`: a plain list of references on one line.
+    // false when the section is more than that, so it renders as usual
+    fn see_also(&mut self, p: &Page, blocks: &[Block]) -> bool {
+        let mut items = Vec::new();
+        for b in blocks {
+            let Block::Para(t) = b else { return false };
+            for item in plain(t).split(',') {
+                let item = item.trim().trim_end_matches('.').trim();
+                if item.is_empty() {
+                    continue;
+                }
+                if item.chars().count() > 40 {
+                    return false;
+                }
+                items.push(item.to_string());
+            }
+        }
+        if items.is_empty() {
+            return false;
+        }
+        let mut text = Text::new();
+        for (i, item) in items.iter().enumerate() {
+            if i > 0 {
+                text.push(Run {
+                    text: " · ".into(),
+                    style: Style::Plain,
+                });
+            }
+            // `gzip(1)` on a section 1 page is just `gzip`
+            let (name, style) = match item.strip_suffix(')').and_then(|i| i.split_once('(')) {
+                Some((n, sect)) if !n.contains(' ') && sect == p.section => {
+                    (n.to_string(), Style::Ref)
+                }
+                Some((n, _)) if !n.contains(' ') => (item.clone(), Style::Ref),
+                _ => (item.clone(), Style::Plain),
+            };
+            // keeps a multi-word item from breaking across lines
+            text.push(Run {
+                text: name.replace(' ', "\u{a0}"),
+                style,
+            });
+        }
+        self.gap();
+        self.anchors.push(Anchor {
+            title: "See also".into(),
+            line: self.out.len(),
+            tags: 0,
+        });
+        let first = vec![pad(2), self.span("see also ", Paint::Muted)];
+        let dot = self.theme.look(Paint::Border);
+        let lines = self.wrap(&text, first, 11, self.width, None);
+        for mut l in lines {
+            for s in &mut l.spans {
+                if s.content == "·" {
+                    s.style = dot;
+                }
+            }
+            self.out.push(l);
+        }
+        true
     }
 }
 
@@ -520,7 +660,7 @@ impl Renderer<'_> {
         }
     }
 
-    // p2: the tag on its own line, the body indented under it
+    // the tag on its own line, the body indented under it
     fn tag_item(&mut self, item: &Item, ind: usize) {
         self.gap();
         let lines = self.wrap(&item.tag, vec![pad(ind)], ind + BODY, self.width, None);
@@ -738,6 +878,7 @@ impl Renderer<'_> {
         self.section(
             "Common",
             &format!("{n} example{}", if n == 1 { "" } else { "s" }),
+            0,
         );
         self.blocks(intro, IND);
 
@@ -801,6 +942,7 @@ mod tests {
     fn renderer(theme: &Theme, width: usize) -> Renderer<'_> {
         Renderer {
             out: Vec::new(),
+            anchors: Vec::new(),
             width,
             tight: false,
             theme,
@@ -919,5 +1061,31 @@ mod tests {
         );
         assert_eq!(s, want);
         assert!(r.out.iter().all(|l| l.width() <= 60));
+    }
+
+    #[test]
+    fn see_also_is_one_line() {
+        let p = Page {
+            section: "1".into(),
+            ..Page::default()
+        };
+        let th = Theme::default();
+        let mut r = renderer(&th, 60);
+        let refs = Block::Para(text(
+            "bzip2(1), cpio(1), libarchive(3), The Git User’s Manual[1].",
+        ));
+        assert!(r.see_also(&p, &[refs]));
+        // multi-word items don't break inside; the section number goes when it's the page's own
+        assert_eq!(
+            strs(&r.out),
+            [
+                "  see also bzip2 · cpio · libarchive(3) ·",
+                "           The Git User’s Manual[1]"
+            ]
+        );
+        assert!(to_plain(&r.out).starts_with("  see also bzip2 · cpio · libarchive(3)"));
+        // a section with more than references renders as usual
+        let mut r = renderer(&th, 60);
+        assert!(!r.see_also(&p, &[Block::Literal(vec![])]));
     }
 }
