@@ -1,3 +1,3 @@
 # lore
 
-CLI that renders man pages beautifully in the terminal.
+CLI that renders beautiful man pages in the terminal.

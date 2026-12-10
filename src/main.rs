@@ -52,7 +52,7 @@ fn run(cli: &Cli) -> Result<()> {
     let page = lore::parse(&source.text);
     let tty = io::stdout().is_terminal();
     if tty && !cli.plain {
-        return Ok(pager::run(&page, &theme::pick(), manwidth())?);
+        return Ok(pager::run(&page, &theme::pick(), env_width("MANWIDTH"))?);
     }
     // colours only when a person is looking; a pipe gets plain text
     let theme = if tty {
@@ -72,14 +72,10 @@ fn env_width(v: &str) -> Option<usize> {
     std::env::var(v).ok()?.parse().ok()
 }
 
-fn manwidth() -> Option<usize> {
-    env_width("MANWIDTH")
-}
-
 // MANWIDTH wins like in man, then the terminal, then COLUMNS, then 80.
 // the pager gets MANWIDTH too, see pager::run
 fn width() -> usize {
-    if let Some(w) = manwidth() {
+    if let Some(w) = env_width("MANWIDTH") {
         return w;
     }
     if io::stdout().is_terminal()

@@ -524,22 +524,18 @@ fn brace_delta(s: &str) -> i32 {
 }
 
 // drops each `\}`, but not the `}` of an escaped backslash (`\\}`).
-// steps over escapes two bytes at a time like brace_delta
+// steps over escapes two chars at a time like brace_delta
 fn strip_close(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars();
     while let Some(c) = chars.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        match chars.next() {
-            Some('}') => {}
-            Some(n) => {
-                out.push(c);
-                out.push(n);
+        out.push(c);
+        if c == '\\' {
+            match chars.next() {
+                Some('}') => _ = out.pop(),
+                Some(n) => out.push(n),
+                None => {}
             }
-            None => out.push(c),
         }
     }
     out

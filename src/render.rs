@@ -156,20 +156,24 @@ fn width_of(spans: &[Span]) -> usize {
     spans.iter().map(Span::width).sum()
 }
 
-// the first `n` columns of a word, and the rest
-// the longest start of `s` that fits in `n` columns. counts columns, not
-// chars, so wide (cjk) text gets cut short enough too
-fn cut(s: &str, n: usize) -> String {
-    let mut left = n;
-    s.chars()
-        .map_while(|c| {
-            let cw = Span::raw(c.to_string()).width();
-            left = left.checked_sub(cw)?;
-            Some(c)
-        })
-        .collect()
+fn char_width(c: char) -> usize {
+    Span::raw(&*c.encode_utf8(&mut [0; 4])).width()
 }
 
+// the longest start of `s` that fits in `n` columns, and the columns left.
+// counts columns, not chars, so wide (cjk) text gets cut short enough too
+fn cut(s: &str, n: usize) -> (&str, usize) {
+    let mut left = n;
+    for (i, c) in s.char_indices() {
+        match left.checked_sub(char_width(c)) {
+            Some(l) => left = l,
+            None => return (&s[..i], left),
+        }
+    }
+    (s, left)
+}
+
+// the first `n` columns of a word, and the rest
 fn split_at_width(w: Spans, n: usize) -> (Spans, Spans) {
     let (mut head, mut tail) = (Vec::new(), Vec::new());
     let mut left = n;
@@ -178,22 +182,14 @@ fn split_at_width(w: Spans, n: usize) -> (Spans, Spans) {
             tail.push(s);
             continue;
         }
-        let (mut a, mut b) = (String::new(), String::new());
-        for c in s.content.chars() {
-            let cw = Span::raw(c.to_string()).width();
-            if b.is_empty() && cw <= left {
-                a.push(c);
-                left -= cw;
-            } else {
-                b.push(c);
-                left = 0;
-            }
-        }
+        let (a, rest) = cut(&s.content, left);
+        let b = &s.content[a.len()..];
+        left = if b.is_empty() { rest } else { 0 };
         if !a.is_empty() {
-            head.push(Span::styled(a, s.style));
+            head.push(Span::styled(a.to_string(), s.style));
         }
         if !b.is_empty() {
-            tail.push(Span::styled(b, s.style));
+            tail.push(Span::styled(b.to_string(), s.style));
         }
     }
     (head, tail)
@@ -305,7 +301,7 @@ impl Renderer<'_> {
         // at least ` T ──`. a title too long even for that gets cut
         let room = self.width.saturating_sub(4);
         let title = if Span::raw(title).width() > room {
-            format!("{}…", cut(title, room.saturating_sub(1)).trim_end())
+            format!("{}…", cut(title, room.saturating_sub(1)).0.trim_end())
         } else {
             title.to_string()
         };
@@ -365,7 +361,7 @@ impl Renderer<'_> {
         // a very long name would push the text off the page
         let max = (self.width / 2).saturating_sub(6).max(3);
         let name = if Span::raw(p.name.as_str()).width() > max {
-            format!("{}…", cut(&p.name, max - 1))
+            format!("{}…", cut(&p.name, max - 1).0)
         } else {
             p.name.clone()
         };

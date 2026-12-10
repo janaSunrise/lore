@@ -18,9 +18,11 @@ pub const MAX_WIDTH: usize = 100;
 /// `width` pins the layout width (MANWIDTH); it still never goes past the terminal
 pub fn run(page: &Page, theme: &Theme, width: Option<usize>) -> io::Result<()> {
     let mut terminal = ratatui::init();
-    let mut pager = Pager::new(page, theme);
-    pager.fixed = width;
-    let result = pager.run(&mut terminal);
+    let result = Pager {
+        fixed: width,
+        ..Pager::new(page, theme)
+    }
+    .run(&mut terminal);
     ratatui::restore();
     result
 }
@@ -46,7 +48,6 @@ struct Pager<'a> {
     text: Vec<String>,
     // what `doc` was laid out for, and how many text rows fit
     width: usize,
-    // MANWIDTH, if set
     fixed: Option<usize>,
     rows: usize,
     top: usize,
@@ -95,8 +96,7 @@ impl<'a> Pager<'a> {
     // lays the page out again when the width changes, keeping the spot
     fn layout(&mut self, cols: u16, height: u16) {
         self.rows = (height as usize).saturating_sub(2).max(1);
-        let cols = cols as usize;
-        let width = self.fixed.map_or(cols.min(MAX_WIDTH), |w| w.min(cols));
+        let width = self.fixed.unwrap_or(MAX_WIDTH).min(cols as usize);
         if width != self.width {
             let at = self.top as f64 / self.doc.lines.len().max(1) as f64;
             self.doc = render::page(self.page, width, self.theme);
@@ -143,6 +143,7 @@ impl<'a> Pager<'a> {
     }
 
     fn key(&mut self, k: KeyEvent) -> Step {
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         if let Some(buf) = &mut self.typing {
             match k.code {
                 KeyCode::Enter => {
@@ -150,23 +151,20 @@ impl<'a> Pager<'a> {
                     self.typing = None;
                     self.search(q);
                 }
-                // ctrl-c drops the search like in less
                 KeyCode::Esc => self.typing = None,
-                KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => {
-                    self.typing = None
-                }
+                // ctrl-c drops the search like in less
+                KeyCode::Char('c') if ctrl => self.typing = None,
                 KeyCode::Backspace => {
                     if buf.pop().is_none() {
                         self.typing = None;
                     }
                 }
-                KeyCode::Char(c) if !k.modifiers.contains(KeyModifiers::CONTROL) => buf.push(c),
+                KeyCode::Char(c) if !ctrl => buf.push(c),
                 _ => {}
             }
             return Step::Go;
         }
 
-        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         let page = self.rows as isize;
         let half = (page / 2).max(1);
         match k.code {
