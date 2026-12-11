@@ -49,9 +49,9 @@ fn tar_layout() {
         head,
         [
             "  ╭───────╮",
+            "  │       │   tar · manipulate tape archives",
+            "  │  tar  │   macOS · section 1",
             "  │       │",
-            "  │  tar  │   tar · manipulate tape archives",
-            "  │       │   macOS · section 1",
             "  ╰───────╯",
             "",
             "  usage tar [bundled-flags ⟨args⟩] [⟨file⟩ | ⟨pattern⟩ ...]",
@@ -81,7 +81,7 @@ fn tar_layout() {
 #[test]
 fn git_layout() {
     let out = render::to_plain(&render("git.1", 80));
-    assert!(out.contains("  │       │   Git 2.56.1 · section 1\n"));
+    assert!(out.contains("  │  git  │   Git 2.56.1 · section 1\n"));
     assert!(out.contains("\n  usage git [-v | --version]"));
     assert!(out.contains("\n            <command> [<args>]\n"));
     assert!(out.contains(" Options ───"));

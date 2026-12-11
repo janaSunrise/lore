@@ -5,7 +5,8 @@
 //! semantic, not just bold/italic.
 
 use crate::page::{
-    Block, Item, List, ListKind, Page, Run, Section, Style, Text, TextBuf, capitalize, runs,
+    Block, Item, List, ListKind, Page, Run, Section, Style, Text, TextBuf, append_words,
+    capitalize, is_dash, plain, runs, split_name_line,
 };
 use crate::roff::{self, Fonts, Line};
 
@@ -146,6 +147,11 @@ struct Parser {
     in_fo: Option<bool>,     // inside `.Fo`; true until the first `.Fa`
     refs: Option<Vec<Text>>, // `.Rs` ... `.Re`
     dt_title: String,
+    nd_seen: bool, // `.Nd` came, maybe with its text on the next lines
+    // `.Nm create compiled layered image stack`: a sentence where names go
+    nm_phrase: Option<String>,
+    // the last word of a many-word name, right after a bare `.Nm` line
+    nm_tail: Option<String>,
 }
 
 impl Parser {
@@ -158,8 +164,104 @@ impl Parser {
             .unwrap_or_else(|| self.dt_title.clone())
     }
 
+    fn name_args(&mut self, args: &[String]) {
+        let words: Vec<String> = args
+            .iter()
+            .filter(|a| delim(a).is_none())
+            .map(|a| roff::plain(a).trim_end_matches(',').to_string())
+            .filter(|w| !w.is_empty())
+            .collect();
+        // lines left over from apple's page template, in 25 pages
+        if words
+            .first()
+            .is_some_and(|w| w == "Other_name_for_same_program()")
+            || words.join(" ") == "Yet another name for the same program."
+        {
+            return;
+        }
+        // `.Nm ManagedClient -- what it does`: the description came along
+        if let Some(i) = words.iter().position(|w| is_dash(w)) {
+            self.page.names.extend(words[..i].iter().cloned());
+            if self.page.description.is_empty() {
+                self.page.description = words[i + 1..].join(" ");
+            }
+            return;
+        }
+        let commas = args.iter().any(|a| a.contains(','));
+        match words.len() {
+            3.. if !commas && !self.page.names.is_empty() => {
+                self.nm_phrase.get_or_insert(words.join(" "));
+            }
+            // `.Nm cryptexctl dump-trust-cache`, `.Nm CDM/NLX Daemon`: no commas, one name
+            2.. if !commas => self.page.names.push(words.join(" ")),
+            _ => self.page.names.extend(words),
+        }
+    }
+
+    // NAME sections that don't follow the rules: `.Nd` with its text on the
+    // next lines, a `- what it does` line in place of `.Nd`, or a whole
+    // description in there (taskgated's `..Sh DESCRIPTION` typo)
+    fn fix_name(&mut self) {
+        let Some(at) = self.page.sections.iter().position(|s| s.title == "NAME") else {
+            return;
+        };
+        let mut rest = std::mem::take(&mut self.page.sections[at].blocks);
+        if let Some(Block::Para(t)) = rest.first() {
+            let text = plain(t);
+            let desc = &mut self.page.description;
+            let took = if !desc.is_empty() {
+                // `.Nd apply a patch built with` + `.Xr bsdiff 1`: `.Nd` runs on
+                let on = self.nd_seen && one_sentence(&text);
+                if on {
+                    append_words(desc, &text);
+                }
+                on
+            } else if let Some((names, d)) = split_name_line(&text) {
+                *desc = d;
+                for n in names {
+                    if !self.page.names.contains(&n) {
+                        self.page.names.push(n);
+                    }
+                }
+                true
+            } else if self.nd_seen {
+                *desc = text.trim().to_string();
+                true
+            } else {
+                false
+            };
+            if took {
+                rest.remove(0);
+            }
+        }
+        if self.page.description.is_empty()
+            && let Some(p) = self.nm_phrase.take()
+        {
+            self.page.description = p;
+        }
+        if rest.is_empty() {
+            return;
+        }
+        match self
+            .page
+            .sections
+            .iter()
+            .position(|s| s.title == "DESCRIPTION")
+        {
+            Some(d) => {
+                self.page.sections[d].blocks.splice(0..0, rest);
+            }
+            None => {
+                let s = &mut self.page.sections[at];
+                s.title = "DESCRIPTION".into();
+                s.blocks = rest;
+            }
+        }
+    }
+
     fn finish(mut self) -> Page {
         self.close_section();
+        self.fix_name();
         self.page.name = self.page_name();
         let p = &mut self.page;
         p.sections.retain(|s| s.title != "NAME");
@@ -258,6 +360,15 @@ impl Parser {
     }
 
     fn text_line(&mut self, t: &str) {
+        // `.Nm` (`cryptexctl detach`) then `detach` again: say it once
+        let t = match self.nm_tail.take() {
+            Some(tail) => match t.strip_prefix(tail.as_str()) {
+                Some("") => return,
+                Some(r) if r.starts_with(' ') => r.trim_start(),
+                _ => t,
+            },
+            None => t,
+        };
         let (t, joined) = runs(t, &mut self.fonts);
         if let Some(lines) = self.literal_display() {
             lines.push(t);
@@ -267,6 +378,7 @@ impl Parser {
     }
 
     fn macro_line(&mut self, name: &str, args: &[String]) {
+        self.nm_tail = None;
         let words = || {
             args.iter()
                 .map(|a| roff::plain(a))
@@ -384,6 +496,15 @@ impl Parser {
                 }
             }
             "Nd" => {
+                // text before `.Nd` is more name (`.Nm cryptexctl` + `generate-trust-cache`)
+                if self.section_title() == "NAME" && !self.para.is_empty() {
+                    let more = plain(&self.para.take());
+                    match self.page.names.last_mut() {
+                        Some(last) => append_words(last, &more),
+                        None => self.page.names.push(more.trim().to_string()),
+                    }
+                }
+                self.nd_seen = true;
                 self.page.description = words();
             }
             "Rs" => {
@@ -451,6 +572,7 @@ impl Parser {
                     _ => !self.no_spacing,
                 };
                 self.para.spacing = !self.no_spacing;
+                self.sink().space_once = self.no_spacing;
             }
             "Xc" => {
                 self.xo_open = false;
@@ -464,14 +586,14 @@ impl Parser {
                 {
                     self.flush_para();
                 }
-                if n == "Nm" && self.section_title() == "NAME" {
-                    for a in args {
-                        let w = roff::plain(a);
-                        let w = w.trim_end_matches(',');
-                        if !w.is_empty() && delim(a).is_none() {
-                            self.page.names.push(w.to_string());
-                        }
-                    }
+                // names come before `.Nd`. after it, or bare once the names are
+                // known, `.Nm` is the name in text (ftmstool, taskgated)
+                if n == "Nm"
+                    && self.section_title() == "NAME"
+                    && !self.nd_seen
+                    && (!args.is_empty() || self.page.names.is_empty())
+                {
+                    self.name_args(args);
                     return;
                 }
                 let mut toks = Vec::with_capacity(args.len() + 1);
@@ -658,6 +780,9 @@ impl Parser {
                     "Pa" => "~".to_string(),
                     _ => self.page_name(),
                 };
+                if name == "Nm" && args.is_empty() {
+                    self.nm_tail = default.rsplit_once(' ').map(|(_, w)| w.to_string());
+                }
                 b.word(&default, word_style(name));
                 for a in args {
                     word(b, a, Style::Plain);
@@ -951,6 +1076,11 @@ fn os_name(macro_name: &str, v: &[String]) -> String {
     }
 }
 
+// `... string names to uids or gids.` but not `... service. When the kernel`
+fn one_sentence(s: &str) -> bool {
+    !s.trim_end().trim_end_matches('.').contains(". ")
+}
+
 fn library(name: &str) -> String {
     match name {
         "libc" => "Standard C Library (libc, -lc)".into(),
@@ -999,7 +1129,6 @@ fn standard(flag: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::page::plain;
 
     // a page with the usual preamble, then `body` in a section called S
     fn doc(body: &str) -> Page {
@@ -1018,6 +1147,78 @@ mod tests {
             [Block::Para(t)] => plain(t),
             other => panic!("expected one paragraph, got {other:?}"),
         }
+    }
+
+    // a page whose NAME section is `name`, then a DESCRIPTION
+    fn named(name: &str) -> Page {
+        let src = format!(".Dd 2024\n.Dt TOOL 1\n.Os\n.Sh NAME\n{name}.Sh DESCRIPTION\nbody\n");
+        parse(&roff::read(&src))
+    }
+
+    #[test]
+    fn sm_off_still_spaces_its_first_word() {
+        // what mandoc prints: a space before the first thing after `.Sm off`,
+        // none between the lines after that, and spacing back after `.Sm on`
+        let p = doc("AAA\n.Sm off\n.Oo Ar bind : Oc\n.Ar port\nbbb ccc\n.Sm on\nfff\n");
+        let blocks = &p.section("S").unwrap().blocks;
+        assert!(
+            matches!(&blocks[0], Block::Para(t) if plain(t) == "AAA [bind:]portbbb ccc fff"),
+            "{blocks:?}"
+        );
+    }
+
+    #[test]
+    fn irregular_name_sections() {
+        let d = |n: &str| named(n).description;
+        // `.Nd` with its text on the next lines (auto_master, big5)
+        assert_eq!(
+            d(".Nm a\n.Nd\nautomounter master map\n"),
+            "automounter master map"
+        );
+        // `.Nd` running on through a macro (bspatch)
+        assert_eq!(
+            d(".Nm a\n.Nd apply a patch built with\n.Xr bsdiff 1\n"),
+            "apply a patch built with bsdiff(1)"
+        );
+        // no `.Nd`: a dash line (tbtdiagnose, tiffutil) or a dash in `.Nm` (ManagedClient)
+        assert_eq!(d(".Nm a\n- collects info.\n"), "collects info.");
+        assert_eq!(
+            d("a \\- manipulates tiff files\n"),
+            "manipulates tiff files"
+        );
+        assert_eq!(
+            d(".Nm a -- Managed preferences daemon\n"),
+            "Managed preferences daemon"
+        );
+        assert_eq!(named(".Nm a -- Managed preferences daemon\n").names, ["a"]);
+        // a sentence in a second `.Nm` (layerutil)
+        let p = named(".Nm a\n.Nm create compiled layered image stack\n");
+        assert_eq!(
+            (p.names, p.description.as_str()),
+            (vec!["a".to_string()], "create compiled layered image stack")
+        );
+        // a whole description left in NAME (taskgated) moves to DESCRIPTION
+        let p = named(".Nm a\n.Nd a daemon\n.Nm\nis a daemon. It does things.\n");
+        assert_eq!(p.description, "a daemon");
+        let desc = &p.section("DESCRIPTION").unwrap().blocks;
+        assert!(
+            matches!(&desc[0], Block::Para(t) if plain(t) == "a is a daemon. It does things."),
+            "{desc:?}"
+        );
+        // a command and its subcommand are one name (cryptexctl)
+        assert_eq!(named(".Nm a sub\n.Nd x\n").names, ["a sub"]);
+        assert_eq!(named(".Nm a\nsub\n.Nd x\n").names, ["a sub"]);
+        // apple's template placeholders aren't names
+        let p = named(
+            ".Nm a\n.Nm Other_name_for_same_program(),\n.Nm Yet another name for the same program.\n.Nd x\n",
+        );
+        assert_eq!(
+            (p.names, p.description.as_str()),
+            (vec!["a".to_string()], "x")
+        );
+        // the usual case is untouched
+        assert_eq!(d(".Nm a ,\n.Nm b\n.Nd does things\n"), "does things");
+        assert_eq!(named(".Nm a ,\n.Nm b\n.Nd does things\n").names, ["a", "b"]);
     }
 
     #[test]

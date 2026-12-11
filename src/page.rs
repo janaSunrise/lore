@@ -78,6 +78,44 @@ pub fn capitalize(s: &str) -> String {
         .unwrap_or_default()
 }
 
+// the dashes between a page's names and what it does
+pub fn is_dash(w: &str) -> bool {
+    matches!(w, "-" | "--" | "\u{2013}" | "\u{2014}")
+}
+
+/// `grep, egrep` -> `["grep", "egrep"]`
+pub fn split_names(s: &str) -> Vec<String> {
+    s.split(',')
+        .map(|n| n.trim().to_string())
+        .filter(|n| !n.is_empty())
+        .collect()
+}
+
+/// `grep, egrep - search` or `- search`: the names, then what it does,
+/// split at the first dash that stands alone
+pub fn split_name_line(s: &str) -> Option<(Vec<String>, String)> {
+    let s = s.trim();
+    let mut at = 0;
+    for w in s.split(' ') {
+        if is_dash(w) {
+            return Some((split_names(&s[..at]), s[at + w.len()..].trim().to_string()));
+        }
+        at += w.len() + 1;
+    }
+    None
+}
+
+/// adds words to the end of `s`, a space between
+pub fn append_words(s: &mut String, more: &str) {
+    let more = more.trim();
+    if !more.is_empty() {
+        if !s.is_empty() {
+            s.push(' ');
+        }
+        s.push_str(more);
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Page {
     /// first name in NAME, e.g. `tar`
@@ -177,6 +215,8 @@ pub(crate) struct TextBuf {
     lead_glue: bool,
     /// `.Sm off` turns spacing off
     pub spacing: bool,
+    // `.Sm off` still spaces the first thing after it from what came before
+    pub space_once: bool,
 }
 
 impl Default for TextBuf {
@@ -186,6 +226,7 @@ impl Default for TextBuf {
             glue: false,
             lead_glue: false,
             spacing: true,
+            space_once: false,
         }
     }
 }
@@ -230,7 +271,7 @@ impl TextBuf {
         if self.text.is_empty() {
             return;
         }
-        if !self.glue && self.spacing {
+        if !self.glue && (self.spacing || self.space_once) {
             self.push(" ", Style::Plain);
         }
     }
@@ -243,6 +284,7 @@ impl TextBuf {
         self.space();
         self.push(s, style);
         self.glue = false;
+        self.space_once = false;
     }
 
     /// closing punctuation: `.` `,` `)` — no space before
@@ -274,6 +316,7 @@ impl TextBuf {
         if !other.lead_glue {
             self.space();
         }
+        self.space_once = false;
         // moves each run in; only same-style neighbours get joined
         for r in other.text {
             match self.text.last_mut() {

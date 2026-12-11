@@ -5,7 +5,8 @@
 //! lists aren't explicit either: an item runs until the next paragraph macro.
 
 use crate::page::{
-    Block, Item, List, ListKind, Page, Run, Section, Style, Text, TextBuf, plain, runs,
+    Block, Item, List, ListKind, Page, Run, Section, Style, Text, TextBuf, append_words, plain,
+    runs, split_name_line, split_names,
 };
 use crate::roff::{self, Fonts, Line};
 
@@ -88,19 +89,20 @@ impl Parser {
         let p = &mut self.page;
         p.sections.retain(|s| !s.title.eq_ignore_ascii_case("NAME"));
         // `git, git-foo \- the stupid content tracker`
-        let name = self.name_text.trim();
-        // whichever dash comes first: ` - `, ` -- ` or ` – `
-        let (names, desc) = [" - ", " -- ", " – "]
-            .iter()
-            .filter_map(|sep| name.find(sep).map(|i| (i, sep.len())))
-            .min()
-            .map_or((name, ""), |(i, n)| (&name[..i], &name[i + n..]));
-        p.names = names
-            .split(',')
-            .map(|n| n.trim().to_string())
-            .filter(|n| !n.is_empty())
-            .collect();
-        p.description = desc.trim().to_string();
+        let mut lines = self.name_text.trim().split('\n');
+        let first = lines.next().unwrap_or("");
+        (p.names, p.description) =
+            split_name_line(first).unwrap_or_else(|| (split_names(first), String::new()));
+        // more lines after a `.br`: `bzcat \- decompresses files to stdout`
+        // names more commands; anything else is more description
+        for line in lines {
+            match split_name_line(line) {
+                Some((more, _)) if !more.is_empty() && !more.iter().any(|n| n.contains(' ')) => {
+                    p.names.extend(more)
+                }
+                _ => append_words(&mut p.description, line),
+            }
+        }
         if let Some(first) = p.names.first() {
             p.name = first.clone();
         }
@@ -602,6 +604,24 @@ mod tests {
             panic!("not a list: {b:?}")
         };
         l.items.iter().map(|i| plain(&i.tag)).collect()
+    }
+
+    #[test]
+    fn more_name_lines_after_a_break_are_names() {
+        // bzip2: one command per line, after `.br`
+        let p = crate::parse(
+            ".TH B 1\n.SH NAME\nb, bun \\- compress\n.br\nbcat \\- to stdout\n.br\nbrec \\- recover\n.SH DESCRIPTION\nd\n",
+        );
+        assert_eq!(p.names, ["b", "bun", "bcat", "brec"]);
+        assert_eq!(p.description, "compress");
+        // a line that just goes on is more description
+        let p = crate::parse(
+            ".TH B 1\n.SH NAME\nb \\- does a\n.br\nlong thing - twice\n.SH DESCRIPTION\nd\n",
+        );
+        assert_eq!(
+            (p.names.len(), p.description.as_str()),
+            (1, "does a long thing - twice")
+        );
     }
 
     #[test]

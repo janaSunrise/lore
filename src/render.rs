@@ -2,7 +2,6 @@
 //! section. a theme says what each kind of text looks like.
 
 use std::collections::HashMap;
-use std::fmt::Write;
 
 use ratatui::style::{Color, Modifier, Style as Look};
 use ratatui::text::{Line, Span};
@@ -57,7 +56,8 @@ pub struct Anchor {
 
 /// with escape codes for the colours, for `--plain` on a terminal
 pub fn to_ansi(lines: &[Line]) -> String {
-    use crossterm::style::{Attribute, ContentStyle, StyledContent};
+    use crossterm::Command;
+    use crossterm::style::{Attribute, ContentStyle, ResetColor, SetStyle};
     let mut out = String::new();
     for l in lines {
         // trailing padding draws nothing, so it goes
@@ -66,6 +66,10 @@ pub fn to_ansi(lines: &[Line]) -> String {
             .iter()
             .rposition(|s| !s.content.trim().is_empty() || s.style.bg.is_some());
         for s in &l.spans[..end.map_or(0, |e| e + 1)] {
+            if s.style == Look::default() {
+                out.push_str(&s.content);
+                continue;
+            }
             let mut cs = ContentStyle::new();
             cs.foreground_color = s.style.fg.and_then(term_color);
             cs.background_color = s.style.bg.and_then(term_color);
@@ -79,7 +83,12 @@ pub fn to_ansi(lines: &[Line]) -> String {
                     cs.attributes.set(a);
                 }
             }
-            let _ = write!(out, "{}", StyledContent::new(cs, s.content.as_ref()));
+            // a full reset after each styled span, not crossterm's `39`/`22`:
+            // some ansi readers (freeze, older tools) don't know those, and the
+            // colour then runs on to the end of the line
+            let _ = SetStyle(cs).write_ansi(&mut out);
+            out.push_str(&s.content);
+            let _ = ResetColor.write_ansi(&mut out);
         }
         out.push('\n');
     }
@@ -400,9 +409,28 @@ fn usage(p: &Page) -> Vec<Text> {
         })
     }
     match p.section("SYNOPSIS") {
-        Some(s) if only_usage(&s.blocks) => p.synopsis(),
+        Some(s) if only_usage(&s.blocks) => {
+            let lines = p.synopsis();
+            let text = lines.iter().map(|l| plain(l)).collect::<Vec<_>>().join(" ");
+            if prose(p, &text) { Vec::new() } else { lines }
+        }
         _ => Vec::new(),
     }
+}
+
+// `See the built-in command description in ...`: a sentence, not a usage
+fn prose(p: &Page, text: &str) -> bool {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let first = words.first().copied().unwrap_or("");
+    let named = first == p.name || p.names.iter().any(|n| n == first);
+    let flags = text.contains('[') || words.iter().any(|w| w.starts_with('-'));
+    let end = text.trim_end();
+    !named
+        && !flags
+        && end.ends_with('.')
+        && !end.ends_with("...")
+        && first.chars().all(char::is_alphabetic)
+        && words.len() >= 4
 }
 
 fn os_name() -> &'static str {
@@ -446,7 +474,7 @@ impl Renderer<'_> {
         ];
         let col = EDGE + k + 6 + 3;
 
-        // the text beside the box starts on the name's row
+        // the text beside the box starts a row above the name
         let mut text: Vec<Line<'static>> = Vec::new();
         let mut first = vec![self.span(p.name.clone(), Paint::Name)];
         let summary = vec![Run::plain(p.description.clone())];
@@ -461,14 +489,38 @@ impl Renderer<'_> {
         };
         let meta = vec![Run::plain(meta)];
         text.extend(self.wrap(&meta, vec![], 0, self.width - col, Some(Paint::Muted)));
+        // the other names the page goes by
+        let mut also: Vec<&str> = Vec::new();
+        for n in &p.names {
+            if *n != p.name && !also.contains(&n.as_str()) {
+                also.push(n);
+            }
+        }
+        if !also.is_empty() {
+            // a name with a space (`cryptexctl detach`) stays on one line
+            let names = also
+                .iter()
+                .map(|n| n.replace(' ', "\u{a0}"))
+                .collect::<Vec<_>>();
+            let names = vec![Run::plain(names.join(", "))];
+            let label = "also ";
+            let first = vec![self.span(label, Paint::Muted)];
+            text.extend(self.wrap(
+                &names,
+                first,
+                label.len(),
+                self.width - col,
+                Some(Paint::Muted),
+            ));
+        }
 
-        for i in 0..boxed.len().max(text.len() + 2) {
+        for i in 0..boxed.len().max(text.len() + 1) {
             let mut l = vec![pad(EDGE)];
             match boxed.get(i) {
                 Some(b) => l.extend(b.iter().cloned()),
                 None => l.push(pad(k + 6)),
             }
-            if let Some(t) = i.checked_sub(2).and_then(|i| text.get(i)) {
+            if let Some(t) = i.checked_sub(1).and_then(|i| text.get(i)) {
                 l.push(pad(3));
                 l.extend(t.spans.iter().cloned());
             }
@@ -1285,6 +1337,30 @@ mod tests {
     }
 
     #[test]
+    fn a_sentence_in_synopsis_is_not_a_usage() {
+        let render = |syn: &str| {
+            let src =
+                format!(".TH T 1\n.SH NAME\nt \\- x\n.SH SYNOPSIS\n{syn}\n.SH DESCRIPTION\nd\n");
+            to_plain(&page(&crate::parse(&src), 80, &Theme::default()).lines)
+        };
+        let out = render("See the shell manual page for these.");
+        assert!(!out.contains("usage"), "{out}");
+        assert!(
+            out.contains("Synopsis") && out.contains("See the shell manual page"),
+            "{out}"
+        );
+        // a real one stays a usage, full stop or not
+        assert!(render("t [-a] file ...").contains("usage t [-a] file ..."));
+        assert!(render("t [options].").contains("usage t [options]."));
+        // a two-word name said twice (cryptexctl)
+        let src = ".Dd 2024\n.Dt T 1\n.Os\n.Sh NAME\n.Nm t sub\n.Nd x\n.Sh SYNOPSIS\n.Nm\nsub\n.Ar file\n";
+        let out = to_plain(&page(&crate::parse(src), 80, &Theme::default()).lines);
+        assert!(out.contains("usage t sub file\n"), "{out}");
+        // perlrun: the command isn't the page name, but has flags
+        assert!(render("perl [ -sTtuUWX ] [ programfile ] [ argument ]...").contains("usage perl"));
+    }
+
+    #[test]
     fn command_first_examples_pair_with_the_text_after() {
         // awk: command, then what it does, sometimes in an `.IP`
         let src = ".TH T 1\n.SH EXAMPLES\n.EX\nlength($0) > 72\n.EE\nPrint long lines.\n\
@@ -1302,11 +1378,17 @@ mod tests {
         let src = ".TH T 1\n.SH EXAMPLES\n.EX\n$ t a\n.EE\nThe following one is longer.\n\
                    .EX\n$ t a b\n.EE\n";
         let out = to_plain(&page(&crate::parse(src), 80, &Theme::default()).lines);
-        assert!(out.contains("2  The following one is longer.\n     t a b"), "{out}");
+        assert!(
+            out.contains("2  The following one is longer.\n     t a b"),
+            "{out}"
+        );
         // ldapcompare: text going on from the command stays with it
         let src = ".TH T 1\n.SH EXAMPLES\n.EX\n$ t a\n$ t b\n.EE\nare the same.\n";
         let out = to_plain(&page(&crate::parse(src), 80, &Theme::default()).lines);
-        assert!(out.contains("1  $ t a\n     $ t b\n\n     are the same."), "{out}");
+        assert!(
+            out.contains("1  $ t a\n     $ t b\n\n     are the same."),
+            "{out}"
+        );
         // kmutil: the description first, the command alone in an `.IP`
         let src = ".TH T 1\n.SH EXAMPLES\nLoad a kext:\n.IP\n.EX\n$ t load x\n.EE\n";
         let out = to_plain(&page(&crate::parse(src), 80, &Theme::default()).lines);
@@ -1345,11 +1427,27 @@ mod tests {
         r.header(&p, &usage(&p));
         let s = to_plain(&r.out);
         let want = format!(
-            "  ╭────────╮\n  │        │\n  │  tool  │   tool · a fairly long summary that has to\n  │        │   wrap, 漢字 included, because it keeps going\n  ╰────────╯   on\n               {} · section 1\n\n  usage tool [-a] file\n        tool -b\n",
+            "  ╭────────╮\n  │        │   tool · a fairly long summary that has to\n  │  tool  │   wrap, 漢字 included, because it keeps going\n  │        │   on\n  ╰────────╯   {} · section 1\n\n  usage tool [-a] file\n        tool -b\n",
             os_name()
         );
         assert_eq!(s, want);
         assert!(r.out.iter().all(|l| l.width() <= 60));
+
+        // other names go under the section, wrapped under themselves, no dupes
+        let p = Page {
+            names: ["tool", "tl", "t2", "tool", "tl", "toolctl", "toolbox"]
+                .map(String::from)
+                .into(),
+            description: "does things".into(),
+            ..p
+        };
+        let mut r = renderer(&th, 40);
+        r.header(&p, &[]);
+        let want = format!(
+            "  ╭────────╮\n  │        │   tool · does things\n  │  tool  │   {} · section 1\n  │        │   also tl, t2, toolctl,\n  ╰────────╯        toolbox\n",
+            os_name()
+        );
+        assert_eq!(to_plain(&r.out), want);
     }
 
     #[test]
