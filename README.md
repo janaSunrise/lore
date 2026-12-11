@@ -52,6 +52,7 @@ lore -w tar           # where the page lives
 | `<` `>` `Home` `End`  | top, bottom             |
 | `/` `n` `N`           | search, next, previous  |
 | `e` `o`               | examples, options       |
+| `?`                   | show the keys           |
 | `q`                   | quit                    |
 
 ## License

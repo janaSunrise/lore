@@ -1,5 +1,5 @@
 //! the full-screen pager: the page, a thin rule, a status bar.
-//! scrolls, searches, jumps to the examples and the options.
+//! scrolls, searches, jumps to the examples and the options. `?` shows the keys.
 
 use std::borrow::Cow;
 use std::io;
@@ -8,7 +8,7 @@ use std::time::Duration;
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Position, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
+use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
 use ratatui::{DefaultTerminal, Frame};
 
 use crate::page::Page;
@@ -59,7 +59,20 @@ struct Pager<'a> {
     query: String,
     hits: Vec<Hit>,
     current: usize,
+    // `?` pressed: the keys box is up
+    help: bool,
 }
+
+// what the help box lists
+const KEYS: &[(&str, &str)] = &[
+    ("j k", "line down, up"),
+    ("space b", "page down, up"),
+    ("d u", "half page"),
+    ("< >", "top, bottom"),
+    ("/ n N", "search, next, previous"),
+    ("e o", "examples, options"),
+    ("q", "quit"),
+];
 
 impl<'a> Pager<'a> {
     fn new(page: &'a Page, theme: &'a Theme) -> Self {
@@ -76,6 +89,7 @@ impl<'a> Pager<'a> {
             query: String::new(),
             hits: Vec::new(),
             current: 0,
+            help: false,
         }
     }
 
@@ -167,6 +181,16 @@ impl<'a> Pager<'a> {
             return Step::Go;
         }
 
+        if self.help {
+            match k.code {
+                KeyCode::Char('c') if ctrl => return Step::Quit,
+                KeyCode::Char('q') => return Step::Quit,
+                KeyCode::Char('?') | KeyCode::Esc => self.help = false,
+                _ => {}
+            }
+            return Step::Go;
+        }
+
         let page = self.rows as isize;
         let half = (page / 2).max(1);
         match k.code {
@@ -187,6 +211,7 @@ impl<'a> Pager<'a> {
             KeyCode::Home | KeyCode::Char('<') => self.top = 0,
             KeyCode::End | KeyCode::Char('>' | 'G') => self.top = self.max_top(),
             KeyCode::Char('/') => self.typing = Some(String::new()),
+            KeyCode::Char('?') => self.help = true,
             KeyCode::Char('n') => self.step(1),
             KeyCode::Char('N') => self.step(-1),
             KeyCode::Char('e') => {
@@ -293,6 +318,49 @@ impl<'a> Pager<'a> {
         if let Some(x) = cursor {
             f.set_cursor_position(Position::new(area.x + x as u16, y + 1));
         }
+        if self.help {
+            self.draw_help(
+                f,
+                Rect {
+                    height: self.rows as u16,
+                    ..area
+                },
+            );
+        }
+    }
+
+    // the keys in a rounded box, in the middle of the page
+    fn draw_help(&self, f: &mut Frame, area: Rect) {
+        let kw = KEYS.iter().map(|(k, _)| k.len()).max().unwrap_or(0);
+        let close = "? or Esc to close";
+        let mut lines: Vec<Line> = KEYS
+            .iter()
+            .map(|(k, label)| {
+                Line::from(vec![
+                    Span::raw("  "),
+                    Span::styled(format!("{k:<kw$}"), self.look(Paint::Key)),
+                    Span::styled(format!("  {label}"), self.look(Paint::Muted)),
+                ])
+            })
+            .collect();
+        lines.push(Line::default());
+        lines.push(Line::styled(close, self.look(Paint::Muted)).centered());
+
+        let inner = lines.iter().map(Line::width).max().unwrap_or(0) + 2;
+        let w = (inner + 2).min(area.width as usize) as u16;
+        let h = (lines.len() + 2).min(area.height as usize) as u16;
+        let r = Rect {
+            x: area.x + (area.width - w) / 2,
+            y: area.y + (area.height - h) / 2,
+            width: w,
+            height: h,
+        };
+        let block = Block::bordered()
+            .border_type(BorderType::Rounded)
+            .border_style(self.look(Paint::Border))
+            .title(Line::styled(" keys ", self.look(Paint::Title)).centered());
+        f.render_widget(Clear, r);
+        f.render_widget(Paragraph::new(lines).block(block), r);
     }
 
     // a line with its search hits marked
@@ -376,13 +444,19 @@ impl<'a> Pager<'a> {
             format!("{}%", (self.top + self.rows).min(len) * 100 / len)
         };
         let mut hints: Vec<(&str, &str)> = Vec::new();
-        if self.examples_at().is_some() {
-            hints.push(("e", "examples"));
+        if self.help {
+            hints.push(("?", "close"));
+        } else {
+            hints.push(("?", "help"));
+            if self.examples_at().is_some() {
+                hints.push(("e", "examples"));
+            }
+            if self.options_at().is_some() {
+                hints.push(("o", "options"));
+            }
+            hints.push(("/", "search"));
         }
-        if self.options_at().is_some() {
-            hints.push(("o", "options"));
-        }
-        hints.extend([("/", "search"), ("q", "quit")]);
+        hints.push(("q", "quit"));
 
         let left_w = width_of(&left);
         // hints go, first one first, until it fits
@@ -557,6 +631,46 @@ mod tests {
         let s = line_text(&line);
         assert_eq!(Span::raw(s.as_str()).width(), 40, "{s}");
         assert!(!s.contains("examples") && s.contains("q quit"), "{s}");
+    }
+
+    #[test]
+    fn help_box_opens_and_closes() {
+        let (page, theme) = (tar(), Theme::default());
+        let mut p = Pager::new(&page, &theme);
+        p.layout(80, 24);
+        assert!(screen(&p)[23].contains("? help"));
+        press(&mut p, "?");
+        let s = screen(&p);
+        assert!(
+            s.iter().any(|l| l.contains("╭") && l.contains(" keys ")),
+            "{s:#?}"
+        );
+        assert!(s.iter().any(|l| l.contains("space b  page down, up")));
+        assert!(s.iter().any(|l| l.contains("? or Esc to close")));
+        assert!(s[23].contains("? close  q quit"), "{}", s[23]);
+        // keys under it don't scroll the page
+        press(&mut p, "jj");
+        assert_eq!(p.top, 0);
+        press(&mut p, "?");
+        assert!(!p.help);
+        press(&mut p, "?");
+        assert_eq!(
+            p.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
+            Step::Go
+        );
+        assert!(!p.help);
+        press(&mut p, "?");
+        assert_eq!(press(&mut p, "q"), Step::Quit);
+    }
+
+    #[test]
+    fn help_box_fits_a_tiny_terminal() {
+        let (page, theme) = (tar(), Theme::default());
+        let mut p = Pager::new(&page, &theme);
+        p.layout(20, 6);
+        press(&mut p, "?");
+        let mut t = Terminal::new(TestBackend::new(20, 6)).unwrap();
+        t.draw(|f| p.draw(f)).unwrap();
     }
 
     #[test]
