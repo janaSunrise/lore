@@ -46,7 +46,7 @@ fn every_page_on_this_machine() {
         let t = Instant::now();
         let result = panic::catch_unwind(|| {
             let page = lore::parse(&src.text);
-            lore::render::page(&page, 80, &lore::render::Theme::default());
+            lore::render::page(&page, 80, &lore::theme::Theme::default());
             page
         });
         if t.elapsed() > slowest.0 {

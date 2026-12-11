@@ -4,7 +4,8 @@
 mod common;
 
 use common::{FIXTURES, fixture};
-use lore::render::{self, Paint, Theme};
+use lore::render;
+use lore::theme::{Paint, Theme};
 use ratatui::style::Style;
 use ratatui::text::Line;
 

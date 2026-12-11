@@ -71,9 +71,7 @@ fn header() {
     assert_eq!(p.names, ["tar"]);
     assert_eq!(p.section, "1");
     assert_eq!(p.description, "manipulate tape archives");
-    assert_eq!(p.date.as_deref(), Some("April 23, 2024"));
     assert_eq!(p.source, None); // bare `.Os`: the renderer fills in the os
-    assert_eq!(p.manual.as_deref(), Some("General Commands Manual"));
 
     assert_eq!(parse("ls.1").description, "list directory contents");
     assert_eq!(parse("find.1").description, "walk a file hierarchy");

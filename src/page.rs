@@ -125,11 +125,8 @@ pub struct Page {
     pub section: String,
     /// the one-liner after the dash in NAME
     pub description: String,
-    pub date: Option<String>,
     /// where it's from: `macOS 15`, `Git 2.56.1`. none when the page doesn't say
     pub source: Option<String>,
-    /// `General Commands Manual`, `Git Manual`
-    pub manual: Option<String>,
     /// every section but NAME, in order
     pub sections: Vec<Section>,
 }

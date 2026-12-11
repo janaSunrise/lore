@@ -636,7 +636,7 @@ fn split_args(s: &str, tabs: bool) -> Vec<String> {
 
 // roff numbers: strictly left to right, no precedence. units are scaled to
 // nroff basic units (1 char = 24u, 1 line = 40u), so `1m=24u` is true like in nroff
-pub fn eval_num(s: &str) -> f64 {
+fn eval_num(s: &str) -> f64 {
     let mut p = Num {
         c: s.as_bytes(),
         i: 0,
@@ -800,10 +800,6 @@ pub struct Fonts {
 }
 
 impl Fonts {
-    pub fn current(&self) -> Font {
-        self.cur
-    }
-
     /// `B`, `I`, `CW`, ... or `P`/empty for "back to the previous one"
     pub fn set(&mut self, name: &str) {
         let next = match name {
@@ -1495,7 +1491,7 @@ mod tests {
         let mut f = Fonts::default();
         inline("\\fBstart", &mut f);
         assert_eq!(inline("still bold\\fR", &mut f).spans[0].font, Bold);
-        assert_eq!(f.current(), Regular);
+        assert_eq!(f.cur, Regular);
     }
 
     #[test]

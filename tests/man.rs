@@ -33,9 +33,7 @@ fn git_header() {
     assert_eq!(p.name, "git");
     assert_eq!(p.section, "1");
     assert_eq!(p.description, "the stupid content tracker");
-    assert_eq!(p.date.as_deref(), Some("2026-10-17"));
     assert_eq!(p.source.as_deref(), Some("Git 2.56.1"));
-    assert_eq!(p.manual.as_deref(), Some("Git Manual"));
 }
 
 #[test]

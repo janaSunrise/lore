@@ -337,9 +337,7 @@ impl Parser {
                 };
                 self.page.name = a(0).unwrap_or_default().to_lowercase();
                 self.page.section = a(1).unwrap_or_default();
-                self.page.date = a(2);
                 self.page.source = a(3);
-                self.page.manual = a(4);
             }
             "SH" | "SS" => {
                 let sub = name == "SS";
@@ -630,9 +628,7 @@ mod tests {
         assert_eq!((p.name.as_str(), p.section.as_str()), ("tool", "1"));
         assert_eq!(p.names, ["tool", "tl"]);
         assert_eq!(p.description, "does things");
-        assert_eq!(p.date.as_deref(), Some("2024-05-01"));
         assert_eq!(p.source.as_deref(), Some("tool 1.0"));
-        assert_eq!(p.manual.as_deref(), Some("Tool Manual"));
         assert!(p.section("NAME").is_none());
     }
 

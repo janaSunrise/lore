@@ -263,11 +263,7 @@ impl Parser {
         self.close_section();
         self.fix_name();
         self.page.name = self.page_name();
-        let p = &mut self.page;
-        p.sections.retain(|s| s.title != "NAME");
-        if p.manual.is_none() {
-            p.manual = manual_for(&p.section).map(String::from);
-        }
+        self.page.sections.retain(|s| s.title != "NAME");
         self.page
     }
 
@@ -386,14 +382,6 @@ impl Parser {
                 .join(" ")
         };
         match name {
-            "Dd" => {
-                let d = words();
-                let d = d
-                    .trim_start_matches("$Mdocdate:")
-                    .trim_end_matches('$')
-                    .trim();
-                self.page.date = (!d.is_empty()).then(|| d.to_string());
-            }
             "Dt" => {
                 // `.Dt TAR 1`. the real name comes from `.Nm` in NAME; this is the fallback
                 self.dt_title = args
@@ -1026,21 +1014,6 @@ fn word(b: &mut TextBuf, tok: &str, style: Style) {
     }
 }
 
-fn manual_for(section: &str) -> Option<&'static str> {
-    Some(match section.chars().next()? {
-        '1' => "General Commands Manual",
-        '2' => "System Calls Manual",
-        '3' => "Library Functions Manual",
-        '4' => "Device Drivers Manual",
-        '5' => "File Formats Manual",
-        '6' => "Games Manual",
-        '7' => "Miscellaneous Information Manual",
-        '8' => "System Manager's Manual",
-        '9' => "Kernel Developer's Manual",
-        _ => return None,
-    })
-}
-
 fn os_name(macro_name: &str, v: &[String]) -> String {
     let first = v.first().map(String::as_str).unwrap_or("");
     let base = match macro_name {
@@ -1228,21 +1201,15 @@ mod tests {
             (p.name.as_str(), p.section.as_str(), p.description.as_str()),
             ("tool", "1", "does things")
         );
-        assert_eq!(p.date.as_deref(), Some("May 1, 2024"));
         assert_eq!(p.source, None);
-        assert_eq!(p.manual.as_deref(), Some("General Commands Manual"));
         assert!(p.section("NAME").is_none());
     }
 
     #[test]
-    fn mdocdate_is_unwrapped() {
-        let p = parse(&roff::read(
-            ".Dd $Mdocdate: March 3 2021 $\n.Dt X 8\n.Os OpenBSD\n",
-        ));
-        assert_eq!(p.date.as_deref(), Some("March 3 2021"));
+    fn os_and_dt_fallback() {
+        let p = parse(&roff::read(".Dd 2021\n.Dt X 8\n.Os OpenBSD\n"));
         assert_eq!(p.source.as_deref(), Some("OpenBSD"));
         assert_eq!(p.name, "x"); // no NAME: falls back to .Dt, lowercased
-        assert_eq!(p.manual.as_deref(), Some("System Manager's Manual"));
     }
 
     #[test]

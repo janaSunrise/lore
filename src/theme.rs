@@ -1,9 +1,41 @@
 //! built-in colours. catppuccin mocha is the default.
 
+use std::collections::HashMap;
+
 use ratatui::style::{Color, Modifier, Style as Look};
 
 use crate::page::Style;
-use crate::render::{Paint, Theme};
+
+/// what a piece of text is, so a theme can colour it
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Paint {
+    Text(Style),
+    Border,
+    Title,
+    Label,
+    Heading,
+    Muted,
+    Number,
+    Code,
+    Name,
+    // the pager's own bits
+    Badge,
+    Key,
+    Match,
+    Current,
+}
+
+/// paint -> look. anything missing is drawn plain
+#[derive(Debug, Clone, Default)]
+pub struct Theme {
+    pub looks: HashMap<Paint, Look>,
+}
+
+impl Theme {
+    pub fn look(&self, p: Paint) -> Look {
+        self.looks.get(&p).copied().unwrap_or_default()
+    }
+}
 
 // https://catppuccin.com/palette, mocha
 const PINK: Color = Color::Rgb(0xf5, 0xc2, 0xe7);

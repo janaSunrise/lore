@@ -12,7 +12,8 @@ use ratatui::widgets::Paragraph;
 use ratatui::{DefaultTerminal, Frame};
 
 use crate::page::Page;
-use crate::render::{self, Doc, Paint, Theme, line_text, width_of};
+use crate::render::{self, Doc, line_text, width_of};
+use crate::theme::{Paint, Theme};
 
 /// widest the text gets
 pub const MAX_WIDTH: usize = 100;

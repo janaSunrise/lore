@@ -25,7 +25,7 @@
 
 ## Installation
 
-From source, with Rust 1.85 or later:
+From source, with Rust 1.91 or later:
 
 ```sh
 git clone https://github.com/janaSunrise/lore
