@@ -30,11 +30,9 @@ pub fn read(src: &str) -> Vec<Line> {
 // guards against macros that call themselves and strings that contain themselves
 const MAX_DEPTH: usize = 32;
 
-// requests the reader handles itself; they never reach the parsers
-const OWN_REQUESTS: &[&str] = &[
-    "ds", "ds1", "as", "as1", "de", "de1", "dei", "am", "am1", "ami", "ig", "rm", "rn", "als",
-    "nr", "rr", "if", "ie", "el", "do", "tr", "tm", "tm1", "tmc", "lf", "so", "mso", "pso", "ec",
-    "eo", "cc", "c2", "cp", "ab",
+// requests that do nothing here; they never reach the parsers
+const IGNORED: &[&str] = &[
+    "tm", "tm1", "tmc", "lf", "so", "mso", "pso", "ec", "eo", "cc", "c2", "cp", "ab",
 ];
 
 // comments go, then `\` + newline joins lines
@@ -181,7 +179,7 @@ impl Reader {
             }
             "do" => return self.exec(&format!(".{after}"), lines, next, depth),
             "tr" => self.set_tr(after),
-            n if OWN_REQUESTS.contains(&n) => {}
+            n if IGNORED.contains(&n) => {}
             n => {
                 // `'br\}`: the `\}` closes a running block, it's not an arg
                 // `.It` in a `-column` list: a tab ends a cell like `Ta` does
@@ -767,8 +765,6 @@ fn predefined_string(name: &str) -> Option<&'static str> {
     })
 }
 
-// ---- inline escapes ----
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Font {
     #[default]
@@ -1080,14 +1076,14 @@ fn special_char(name: &str) -> Option<&'static str> {
         "rg" => "®",
         "tm" => "™",
         "de" => "°",
-        "+-" => "±",
-        "mu" => "×",
-        "di" => "÷",
+        "+-" | "t+-" => "±",
+        "mu" | "tmu" => "×",
+        "di" | "tdi" => "÷",
         ">=" => "≥",
         "<=" => "≤",
         "!=" => "≠",
         "==" => "≡",
-        "~=" => "≅",
+        "~=" | "=~" => "≅",
         "~~" => "≈",
         "ap" => "∼",
         "->" | "rh" => "→",
@@ -1125,8 +1121,8 @@ fn special_char(name: &str) -> Option<&'static str> {
         "if" => "∞",
         "pd" => "∂",
         "gr" => "∇",
-        "is" => "∫",
-        "sr" => "√",
+        "is" | "integral" => "∫",
+        "sr" | "sqrt" => "√",
         "es" => "∅",
         "mo" => "∈",
         "nm" => "∉",
@@ -1139,8 +1135,8 @@ fn special_char(name: &str) -> Option<&'static str> {
         "cu" => "∪",
         "AN" => "∧",
         "OR" => "∨",
-        "no" => "¬",
-        "tf" => "∴",
+        "no" | "tno" => "¬",
+        "tf" | "3d" => "∴",
         "pt" => "∝",
         "fa" => "∀",
         "te" => "∃",
@@ -1190,10 +1186,8 @@ fn special_char(name: &str) -> Option<&'static str> {
         "38" => "⅜",
         "58" => "⅝",
         "78" => "⅞",
-        "3d" => "∴",
         "<<" => "≪",
         ">>" => "≫",
-        "=~" => "≅",
         "|=" => "≃",
         "ne" => "≢",
         "CL" => "♣",
@@ -1230,15 +1224,9 @@ fn special_char(name: &str) -> Option<&'static str> {
         "pp" => "⊥",
         "va" => "↕",
         "vA" => "⇕",
-        "t+-" => "±",
-        "tmu" => "×",
-        "tdi" => "÷",
-        "tno" => "¬",
         "sum" => "∑",
         "product" => "∏",
         "coproduct" => "∐",
-        "integral" => "∫",
-        "sqrt" => "√",
         // pieces of tall brackets
         "lt" | "bracelefttp" => "⎧",
         "lk" | "braceleftmid" => "⎨",

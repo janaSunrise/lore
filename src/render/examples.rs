@@ -78,11 +78,10 @@ fn unwrap_indents(blocks: &[Block]) -> Vec<Block> {
     let mut out = Vec::new();
     for b in blocks {
         match b {
-            Block::List(l) if l.kind == ListKind::Plain && l.items.len() == 1 => {
-                match &l.items[0] {
-                    i if i.tag.is_empty() => out.extend(i.body.iter().cloned()),
-                    _ => out.push(b.clone()),
-                }
+            Block::List(l)
+                if l.kind == ListKind::Plain && l.items.len() == 1 && l.items[0].tag.is_empty() =>
+            {
+                out.extend(l.items[0].body.iter().cloned())
             }
             _ => out.push(b.clone()),
         }

@@ -14,35 +14,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use flate2::read::MultiGzDecoder;
 
-/// section search order when nothing else sets one.
-///
-/// only a fallback. `MANSECT` wins, then the man config (`MANSECT` in
-/// /etc/man.conf, `SECTION` in man-db's file), then this. on macos the
-/// config always sets it, so this mostly kicks in on bare linux boxes.
-///
-/// first section with a match wins, so the order decides what a bare name
-/// opens: `lore printf` is the command (1), not the libc function (3), and
-/// `lore crontab` is the command, not the file format (5). name a section
-/// to get the other one: `lore 3 printf`, `lore crontab(5)`.
-///
-/// it's macos' MANSECT minus the rare `tcl`, `p` and `o`:
-///
-/// | section | what's in it                                 |
-/// |---------|----------------------------------------------|
-/// | 1       | user commands (`tar`, `ls`)                  |
-/// | 1p      | posix versions of commands (linux, optional) |
-/// | 8       | admin commands (`mount`, `sshd`)             |
-/// | 2       | system calls (`open`, `fork`)                |
-/// | 3       | c library (`printf`, `malloc`)               |
-/// | 3p      | posix versions of library functions          |
-/// | 4       | devices and special files                    |
-/// | 5       | file formats (`crontab`, `passwd`)           |
-/// | 6       | games                                        |
-/// | 7       | overviews and conventions (`regex`, `ascii`) |
-/// | 9       | kernel internals                             |
-/// | 0p      | posix headers                                |
-/// | n       | tcl/tk                                       |
-/// | l       | local pages                                  |
+// section order when neither MANSECT nor the man config sets one.
+// 1 before 3 and 5, so `lore printf` is the command, not the libc function
 const DEFAULT_SECTIONS: &str = "1:1p:8:2:3:3p:4:5:6:7:9:0p:n:l";
 
 // man config locations

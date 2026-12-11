@@ -213,7 +213,7 @@ mod tests {
     }
 
     #[test]
-    fn header_is_b3() {
+    fn header_layout() {
         let p = Page {
             name: "tool".into(),
             section: "1".into(),

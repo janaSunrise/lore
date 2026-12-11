@@ -103,12 +103,11 @@ impl<'t> Renderer<'t> {
         let used = str_width(&title) + 2;
         // the count goes first when space runs out
         let right_w = str_width(right) + 1;
-        let right = if !right.is_empty() && used + 2 + right_w <= self.width {
-            right
+        let (right, right_w) = if !right.is_empty() && used + 2 + right_w <= self.width {
+            (right, right_w)
         } else {
-            ""
+            ("", 0)
         };
-        let right_w = if right.is_empty() { 0 } else { right_w };
 
         let mut l = vec![pad(1), self.span(title, Paint::Title), pad(1)];
         l.push(self.span(

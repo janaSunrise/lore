@@ -204,8 +204,6 @@ impl<'a> Pager<'a> {
         Step::Go
     }
 
-    // ---- search ----
-
     fn search(&mut self, q: String) {
         self.query = q;
         self.find();
@@ -256,8 +254,6 @@ impl<'a> Pager<'a> {
             self.jump(h.line.saturating_sub(self.rows / 3));
         }
     }
-
-    // ---- drawing ----
 
     fn look(&self, p: Paint) -> ratatui::style::Style {
         self.theme.look(p)

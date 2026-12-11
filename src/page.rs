@@ -140,7 +140,7 @@ impl Page {
 
     /// usage lines from SYNOPSIS, one per paragraph or literal line
     pub fn synopsis(&self) -> Vec<Text> {
-        // usage lines: paragraphs and literal lines, also inside indents (npm, many gnu pages)
+        // indents too (npm, many gnu pages)
         fn walk(blocks: &[Block], out: &mut Vec<Text>) {
             for b in blocks {
                 match b {
