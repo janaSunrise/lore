@@ -3,6 +3,7 @@ use std::process::ExitCode;
 
 use anyhow::{Result, anyhow};
 use clap::Parser;
+use clap::builder::PossibleValuesParser;
 
 use lore::locate::{ManPath, Query, read_page};
 use lore::{pager, render, theme};
@@ -21,6 +22,10 @@ struct Cli {
     /// print the whole page instead of opening the pager
     #[arg(long)]
     plain: bool,
+
+    /// colours to use
+    #[arg(long, value_name = "NAME", value_parser = PossibleValuesParser::new(theme::names()))]
+    theme: Option<String>,
 }
 
 fn main() -> ExitCode {
@@ -50,12 +55,15 @@ fn run(cli: &Cli) -> Result<()> {
         return emit(&format!("{}\n", source.path.display()));
     }
     let page = lore::parse(&source.text);
+    let theme = theme::pick(cli.theme.as_deref())
+        .ok_or_else(|| anyhow!("unknown theme {:?}", cli.theme.as_deref().unwrap_or("")))?;
     let tty = io::stdout().is_terminal();
     if tty && !cli.plain {
-        return Ok(pager::run(&page, &theme::pick(), env_width("MANWIDTH"))?);
+        return Ok(pager::run(&page, &theme, env_width("MANWIDTH"))?);
     }
-    let doc = render::page(&page, width(), &theme::pick());
-    // colours only when a person is looking; a pipe gets plain text
+    let doc = render::page(&page, width(), &theme);
+
+    // colours only when a person is looking. a pipe gets plain text
     emit(&if tty {
         render::to_ansi(&doc.lines)
     } else {

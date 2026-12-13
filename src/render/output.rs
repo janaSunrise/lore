@@ -51,7 +51,23 @@ fn term_color(c: Color) -> Option<crossterm::style::Color> {
     Some(match c {
         Color::Rgb(r, g, b) => C::Rgb { r, g, b },
         Color::Indexed(i) => C::AnsiValue(i),
-        _ => return None,
+        Color::Black => C::Black,
+        Color::Red => C::DarkRed,
+        Color::Green => C::DarkGreen,
+        Color::Yellow => C::DarkYellow,
+        Color::Blue => C::DarkBlue,
+        Color::Magenta => C::DarkMagenta,
+        Color::Cyan => C::DarkCyan,
+        Color::Gray => C::Grey,
+        Color::DarkGray => C::DarkGrey,
+        Color::LightRed => C::Red,
+        Color::LightGreen => C::Green,
+        Color::LightYellow => C::Yellow,
+        Color::LightBlue => C::Blue,
+        Color::LightMagenta => C::Magenta,
+        Color::LightCyan => C::Cyan,
+        Color::White => C::White,
+        Color::Reset => return None,
     })
 }
 
@@ -62,4 +78,16 @@ pub fn to_plain(lines: &[Line]) -> String {
         out.push('\n');
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::text::Span;
+
+    #[test]
+    fn named_colours_get_codes() {
+        let l = Line::from(Span::styled("x", Look::new().fg(Color::Magenta)));
+        assert!(to_ansi(&[l]).contains("\x1b[38;5;5m"));
+    }
 }

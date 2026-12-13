@@ -1,5 +1,3 @@
-//! built-in colours. catppuccin mocha is the default.
-
 use std::collections::HashMap;
 
 use ratatui::style::{Color, Modifier, Style as Look};
@@ -37,65 +35,265 @@ impl Theme {
     }
 }
 
-// https://catppuccin.com/palette, mocha
-const PINK: Color = Color::Rgb(0xf5, 0xc2, 0xe7);
-const MAUVE: Color = Color::Rgb(0xcb, 0xa6, 0xf7);
-const PEACH: Color = Color::Rgb(0xfa, 0xb3, 0x87);
-const YELLOW: Color = Color::Rgb(0xf9, 0xe2, 0xaf);
-const GREEN: Color = Color::Rgb(0xa6, 0xe3, 0xa1);
-const TEAL: Color = Color::Rgb(0x94, 0xe2, 0xd5);
-const SKY: Color = Color::Rgb(0x89, 0xdc, 0xeb);
-const BLUE: Color = Color::Rgb(0x89, 0xb4, 0xfa);
-const LAVENDER: Color = Color::Rgb(0xb4, 0xbe, 0xfe);
-const ROSEWATER: Color = Color::Rgb(0xf5, 0xe0, 0xdc);
-const TEXT: Color = Color::Rgb(0xcd, 0xd6, 0xf4);
-const OVERLAY1: Color = Color::Rgb(0x7f, 0x84, 0x9c);
-const SURFACE2: Color = Color::Rgb(0x58, 0x5b, 0x70);
-const SURFACE1: Color = Color::Rgb(0x45, 0x47, 0x5a);
-const BASE: Color = Color::Rgb(0x1e, 0x1e, 0x2e);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Palette {
+    pub text: Color,    // key hints
+    pub base: Color,    // text on the badge and the current hit
+    pub name: Color,    // page and command names
+    pub title: Color,   // the badge, types
+    pub heading: Color, // section rules
+    pub label: Color,   // usage label, refs, links, functions
+    pub muted: Color,   // summary, hints, see also
+    pub border: Color,  // rules and boxes
+    pub number: Color,  // example numbers, literals
+    pub code: Color,    // example commands, mono text
+    pub flag: Color,
+    pub arg: Color,
+    pub path: Color,
+    pub env: Color,
+    pub hit: Color,     // search hit background
+    pub current: Color, // current hit background
+}
+
+impl Palette {
+    pub fn theme(&self) -> Theme {
+        let fg = |c| Look::new().fg(c);
+        let bold = Look::new().add_modifier(Modifier::BOLD);
+        let italic = Look::new().add_modifier(Modifier::ITALIC);
+        let looks = [
+            (Paint::Name, fg(self.name).add_modifier(Modifier::BOLD)),
+            (Paint::Title, fg(self.title).add_modifier(Modifier::BOLD)),
+            (
+                Paint::Heading,
+                fg(self.heading).add_modifier(Modifier::BOLD),
+            ),
+            (Paint::Border, fg(self.border)),
+            (Paint::Label, fg(self.label)),
+            (Paint::Muted, fg(self.muted)),
+            (Paint::Number, fg(self.number)),
+            (Paint::Code, fg(self.code)),
+            (
+                Paint::Badge,
+                Look::new()
+                    .fg(self.base)
+                    .bg(self.title)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            (Paint::Key, fg(self.text).add_modifier(Modifier::BOLD)),
+            (Paint::Match, Look::new().bg(self.hit)),
+            (Paint::Current, Look::new().fg(self.base).bg(self.current)),
+            (Paint::Text(Style::Bold), bold),
+            (Paint::Text(Style::Italic), italic),
+            (Paint::Text(Style::Mono), fg(self.code)),
+            (Paint::Text(Style::Cmd), fg(self.name)),
+            (Paint::Text(Style::Flag), fg(self.flag)),
+            (Paint::Text(Style::Arg), fg(self.arg)),
+            (Paint::Text(Style::Path), fg(self.path)),
+            (Paint::Text(Style::Env), fg(self.env)),
+            (Paint::Text(Style::Literal), fg(self.number)),
+            (Paint::Text(Style::Emphasis), italic),
+            (Paint::Text(Style::Strong), bold),
+            (Paint::Text(Style::Ref), fg(self.label)),
+            (
+                Paint::Text(Style::Link),
+                fg(self.label).add_modifier(Modifier::UNDERLINED),
+            ),
+            (Paint::Text(Style::Func), fg(self.label)),
+            (Paint::Text(Style::Type), fg(self.title)),
+        ];
+        Theme {
+            looks: looks.into_iter().collect(),
+        }
+    }
+}
+
+const fn rgb(hex: u32) -> Color {
+    Color::Rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+}
+
+// https://catppuccin.com/palette
+pub const CATPPUCCIN_MOCHA: Palette = Palette {
+    text: rgb(0xcdd6f4),
+    base: rgb(0x1e1e2e),
+    name: rgb(0xf5c2e7),    // pink
+    title: rgb(0xcba6f7),   // mauve
+    heading: rgb(0xb4befe), // lavender
+    label: rgb(0x89b4fa),   // blue
+    muted: rgb(0x7f849c),   // overlay1
+    border: rgb(0x45475a),  // surface1
+    number: rgb(0xfab387),  // peach
+    code: rgb(0xa6e3a1),    // green
+    flag: rgb(0xf9e2af),    // yellow
+    arg: rgb(0x94e2d5),     // teal
+    path: rgb(0xf5e0dc),    // rosewater
+    env: rgb(0x89dceb),     // sky
+    hit: rgb(0x585b70),     // surface2
+    current: rgb(0xf9e2af), // yellow
+};
+
+pub const CATPPUCCIN_LATTE: Palette = Palette {
+    text: rgb(0x4c4f69),
+    base: rgb(0xeff1f5),
+    name: rgb(0xea76cb),
+    title: rgb(0x8839ef),
+    heading: rgb(0x7287fd),
+    label: rgb(0x1e66f5),
+    muted: rgb(0x8c8fa1),
+    border: rgb(0xbcc0cc),
+    number: rgb(0xfe640b),
+    code: rgb(0x40a02b),
+    flag: rgb(0xdf8e1d),
+    arg: rgb(0x179299),
+    path: rgb(0xdc8a78),
+    env: rgb(0x04a5e5),
+    hit: rgb(0xacb0be),
+    current: rgb(0xdf8e1d),
+};
+
+// https://rosepinetheme.com/palette
+pub const ROSE_PINE: Palette = Palette {
+    text: rgb(0xe0def4),
+    base: rgb(0x191724),
+    name: rgb(0xebbcba),    // rose
+    title: rgb(0xc4a7e7),   // iris
+    heading: rgb(0xc4a7e7), // iris
+    label: rgb(0x9ccfd8),   // foam
+    muted: rgb(0x6e6a86),
+    border: rgb(0x403d52),  // highlight med
+    number: rgb(0xeb6f92),  // love
+    code: rgb(0x9ccfd8),    // foam
+    flag: rgb(0xf6c177),    // gold
+    arg: rgb(0xc4a7e7),     // iris
+    path: rgb(0x908caa),    // subtle
+    env: rgb(0x31748f),     // pine
+    hit: rgb(0x524f67),     // highlight high
+    current: rgb(0xf6c177), // gold
+};
+
+pub const ROSE_PINE_DAWN: Palette = Palette {
+    text: rgb(0x575279),
+    base: rgb(0xfaf4ed),
+    name: rgb(0xd7827e),
+    title: rgb(0x907aa9),
+    heading: rgb(0x907aa9),
+    label: rgb(0x56949f),
+    muted: rgb(0x9893a5),
+    border: rgb(0xdfdad9),
+    number: rgb(0xb4637a),
+    code: rgb(0x56949f),
+    flag: rgb(0xea9d34),
+    arg: rgb(0x907aa9),
+    path: rgb(0x797593),
+    env: rgb(0x286983),
+    hit: rgb(0xcecacd),
+    current: rgb(0xea9d34),
+};
+
+// https://github.com/folke/tokyonight.nvim, night
+pub const TOKYO_NIGHT: Palette = Palette {
+    text: rgb(0xc0caf5),
+    base: rgb(0x1a1b26),
+    name: rgb(0xbb9af7),    // magenta
+    title: rgb(0x7aa2f7),   // blue
+    heading: rgb(0x7dcfff), // cyan
+    label: rgb(0x7aa2f7),   // blue
+    muted: rgb(0x565f89),   // comment
+    border: rgb(0x3b4261),  // fg gutter
+    number: rgb(0xff9e64),  // orange
+    code: rgb(0x9ece6a),    // green
+    flag: rgb(0xe0af68),    // yellow
+    arg: rgb(0x73daca),     // green1
+    path: rgb(0x2ac3de),    // blue1
+    env: rgb(0x7dcfff),     // cyan
+    hit: rgb(0x414868),     // terminal black
+    current: rgb(0xe0af68), // yellow
+};
+
+// https://github.com/morhetz/gruvbox, dark
+pub const GRUVBOX: Palette = Palette {
+    text: rgb(0xebdbb2),
+    base: rgb(0x282828),
+    name: rgb(0xfb4934),    // red
+    title: rgb(0xd3869b),   // purple
+    heading: rgb(0xfabd2f), // yellow
+    label: rgb(0x83a598),   // blue
+    muted: rgb(0x928374),   // gray
+    border: rgb(0x504945),  // bg2
+    number: rgb(0xfe8019),  // orange
+    code: rgb(0xb8bb26),    // green
+    flag: rgb(0xfabd2f),    // yellow
+    arg: rgb(0x8ec07c),     // aqua
+    path: rgb(0xd5c4a1),    // fg2
+    env: rgb(0x83a598),     // blue
+    hit: rgb(0x665c54),     // bg3
+    current: rgb(0xfabd2f), // yellow
+};
+
+// https://www.nordtheme.com/docs/colors-and-palettes
+pub const NORD: Palette = Palette {
+    text: rgb(0xeceff4),    // nord6
+    base: rgb(0x2e3440),    // nord0
+    name: rgb(0x88c0d0),    // nord8
+    title: rgb(0xb48ead),   // nord15
+    heading: rgb(0x81a1c1), // nord9
+    label: rgb(0x81a1c1),   // nord9
+    muted: rgb(0x7b88a1),
+    border: rgb(0x434c5e),  // nord2
+    number: rgb(0xd08770),  // nord12
+    code: rgb(0xa3be8c),    // nord14
+    flag: rgb(0xebcb8b),    // nord13
+    arg: rgb(0x8fbcbb),     // nord7
+    path: rgb(0xd8dee9),    // nord4
+    env: rgb(0x5e81ac),     // nord10
+    hit: rgb(0x4c566a),     // nord3
+    current: rgb(0xebcb8b), // nord13
+};
+
+// the terminal's own 16 colours, so its theme shows through
+pub const ANSI: Palette = Palette {
+    text: Color::Reset,
+    base: Color::Black,
+    name: Color::Magenta,
+    title: Color::Magenta,
+    heading: Color::Blue,
+    label: Color::Blue,
+    muted: Color::DarkGray,
+    border: Color::DarkGray,
+    number: Color::Red,
+    code: Color::Green,
+    flag: Color::Yellow,
+    arg: Color::Cyan,
+    path: Color::Reset,
+    env: Color::Cyan,
+    hit: Color::DarkGray,
+    current: Color::Yellow,
+};
+
+pub const THEMES: &[(&str, Option<Palette>)] = &[
+    ("catppuccin-mocha", Some(CATPPUCCIN_MOCHA)),
+    ("catppuccin-latte", Some(CATPPUCCIN_LATTE)),
+    ("rose-pine", Some(ROSE_PINE)),
+    ("rose-pine-dawn", Some(ROSE_PINE_DAWN)),
+    ("tokyo-night", Some(TOKYO_NIGHT)),
+    ("gruvbox", Some(GRUVBOX)),
+    ("nord", Some(NORD)),
+    ("ansi", Some(ANSI)),
+    ("none", None),
+];
+
+pub fn names() -> impl Iterator<Item = &'static str> {
+    THEMES.iter().map(|(n, _)| *n)
+}
+
+pub fn named(name: &str) -> Option<Theme> {
+    THEMES
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, p)| p.as_ref().map_or_else(no_color, Palette::theme))
+}
 
 pub fn mocha() -> Theme {
-    let fg = |c| Look::new().fg(c);
-    let bold = Look::new().add_modifier(Modifier::BOLD);
-    let italic = Look::new().add_modifier(Modifier::ITALIC);
-    let looks = [
-        (Paint::Name, fg(PINK).add_modifier(Modifier::BOLD)),
-        (Paint::Title, fg(MAUVE).add_modifier(Modifier::BOLD)),
-        (Paint::Heading, fg(LAVENDER).add_modifier(Modifier::BOLD)),
-        (Paint::Border, fg(SURFACE1)),
-        (Paint::Label, fg(BLUE)),
-        (Paint::Muted, fg(OVERLAY1)),
-        (Paint::Number, fg(PEACH)),
-        (Paint::Code, fg(GREEN)),
-        (
-            Paint::Badge,
-            Look::new().fg(BASE).bg(MAUVE).add_modifier(Modifier::BOLD),
-        ),
-        (Paint::Key, fg(TEXT).add_modifier(Modifier::BOLD)),
-        (Paint::Match, Look::new().bg(SURFACE2)),
-        (Paint::Current, Look::new().fg(BASE).bg(YELLOW)),
-        (Paint::Text(Style::Bold), bold),
-        (Paint::Text(Style::Italic), italic),
-        (Paint::Text(Style::Mono), fg(GREEN)),
-        (Paint::Text(Style::Cmd), fg(PINK)),
-        (Paint::Text(Style::Flag), fg(YELLOW)),
-        (Paint::Text(Style::Arg), fg(TEAL)),
-        (Paint::Text(Style::Path), fg(ROSEWATER)),
-        (Paint::Text(Style::Env), fg(SKY)),
-        (Paint::Text(Style::Literal), fg(PEACH)),
-        (Paint::Text(Style::Emphasis), italic),
-        (Paint::Text(Style::Strong), bold),
-        (Paint::Text(Style::Ref), fg(BLUE)),
-        (
-            Paint::Text(Style::Link),
-            fg(BLUE).add_modifier(Modifier::UNDERLINED),
-        ),
-        (Paint::Text(Style::Func), fg(BLUE)),
-        (Paint::Text(Style::Type), fg(MAUVE)),
-    ];
-    Theme {
-        looks: looks.into_iter().collect(),
-    }
+    CATPPUCCIN_MOCHA.theme()
 }
 
 /// no colours at all. the pager still needs its search hits and badge to
@@ -112,11 +310,15 @@ pub fn no_color() -> Theme {
     }
 }
 
-/// `NO_COLOR` set (and not empty) means no colours, see https://no-color.org
-pub fn pick() -> Theme {
-    match std::env::var_os("NO_COLOR") {
-        Some(v) if !v.is_empty() => no_color(),
-        _ => mocha(),
+/// a theme asked for by name wins. without one, `NO_COLOR` set (and not
+/// empty) means no colours, see https://no-color.org
+pub fn pick(name: Option<&str>) -> Option<Theme> {
+    match name {
+        Some(n) => named(n),
+        None => Some(match std::env::var_os("NO_COLOR") {
+            Some(v) if !v.is_empty() => no_color(),
+            _ => mocha(),
+        }),
     }
 }
 
@@ -132,5 +334,20 @@ mod tests {
             assert_ne!(t.look(p), Look::default(), "{p:?}");
         }
         assert_ne!(t.look(Paint::Match), t.look(Paint::Current));
+    }
+
+    #[test]
+    fn every_theme_tells_hits_apart() {
+        for name in names() {
+            let t = named(name).unwrap();
+            assert_ne!(t.look(Paint::Match), t.look(Paint::Current), "{name}");
+            assert_ne!(t.look(Paint::Badge), Look::default(), "{name}");
+        }
+    }
+
+    #[test]
+    fn mocha_is_first() {
+        assert_eq!(names().next(), Some("catppuccin-mocha"));
+        assert_eq!(THEMES[0].1, Some(CATPPUCCIN_MOCHA));
     }
 }

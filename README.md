@@ -36,12 +36,13 @@ cargo install --path .
 ## Usage
 
 ```sh
-lore tar              # open a page
-lore 3 printf         # from a section
-lore 'printf(3)'      # same thing
-lore ./tool.1         # a file
-lore --plain tar      # print the whole page
-lore -w tar           # where the page lives
+lore tar               # open a page
+lore 3 printf          # from a section
+lore 'printf(3)'       # same thing
+lore ./tool.1          # a file
+lore --plain tar       # print the whole page
+lore -w tar            # where the page lives
+lore --theme nord tar  # other colours
 ```
 
 | Key                   | Does                    |
@@ -54,6 +55,22 @@ lore -w tar           # where the page lives
 | `e` `o`               | examples, options       |
 | `?`                   | show the keys           |
 | `q`                   | quit                    |
+
+## Themes
+
+`--theme` picks the colours. `catppuccin-mocha` is the default.
+
+| Theme              | For                                 |
+| ------------------ | ----------------------------------- |
+| `catppuccin-mocha` | dark terminals                      |
+| `catppuccin-latte` | light terminals                     |
+| `rose-pine`        | dark terminals                      |
+| `rose-pine-dawn`   | light terminals                     |
+| `tokyo-night`      | dark terminals                      |
+| `gruvbox`          | dark terminals                      |
+| `nord`             | dark terminals                      |
+| `ansi`             | your terminal's own 16 colours      |
+| `none`             | no colours, same as `NO_COLOR`      |
 
 ## License
 
