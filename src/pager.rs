@@ -18,11 +18,11 @@ use crate::theme::{Paint, Theme};
 /// widest the text gets
 pub const MAX_WIDTH: usize = 100;
 
-/// `width` pins the layout width (MANWIDTH); it still never goes past the terminal
-pub fn run(page: &Page, theme: &Theme, width: Option<usize>) -> io::Result<()> {
+/// lays the page out `want` wide, or narrower if the terminal is
+pub fn run(page: &Page, theme: &Theme, want: usize) -> io::Result<()> {
     let mut terminal = ratatui::init();
     let result = Pager {
-        fixed: width,
+        want,
         ..Pager::new(page, theme)
     }
     .run(&mut terminal);
@@ -51,7 +51,7 @@ struct Pager<'a> {
     text: Vec<String>,
     // what `doc` was laid out for, and how many text rows fit
     width: usize,
-    fixed: Option<usize>,
+    want: usize,
     rows: usize,
     top: usize,
     // `/` pressed: the query being typed
@@ -82,7 +82,7 @@ impl<'a> Pager<'a> {
             doc: Doc::default(),
             text: Vec::new(),
             width: 0,
-            fixed: None,
+            want: MAX_WIDTH,
             rows: 1,
             top: 0,
             typing: None,
@@ -117,7 +117,7 @@ impl<'a> Pager<'a> {
     // lays the page out again when the width changes, keeping the spot
     fn layout(&mut self, cols: u16, height: u16) {
         self.rows = (height as usize).saturating_sub(2).max(1);
-        let width = self.fixed.unwrap_or(MAX_WIDTH).min(cols as usize);
+        let width = self.want.min(cols as usize);
         if width != self.width {
             let at = self.top as f64 / self.doc.lines.len().max(1) as f64;
             self.doc = render::page(self.page, width, self.theme);
@@ -553,10 +553,10 @@ mod tests {
     }
 
     #[test]
-    fn manwidth_sets_the_width_up_to_the_terminal() {
+    fn width_never_passes_the_terminal() {
         let (page, theme) = (tar(), Theme::default());
         let mut p = Pager::new(&page, &theme);
-        p.fixed = Some(60);
+        p.want = 60;
         p.layout(100, 24);
         assert_eq!(p.width, 60);
         p.layout(50, 24);

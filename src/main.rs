@@ -6,7 +6,7 @@ use clap::Parser;
 use clap::builder::PossibleValuesParser;
 
 use lore::locate::{ManPath, Query, read_page};
-use lore::{pager, render, theme};
+use lore::{config, pager, render, theme};
 
 #[derive(Parser)]
 #[command(version)]
@@ -39,9 +39,10 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: &Cli) -> Result<()> {
+    let cfg = config::load()?;
     let path = match Query::parse(&cli.page)? {
         Query::File(path) => path,
-        Query::Name { name, section } => ManPath::from_system()
+        Query::Name { name, section } => ManPath::from_system(cfg.dirs)
             .find(&name, section.as_deref())
             .ok_or_else(|| match &section {
                 Some(s) => anyhow!("no manual entry for {name} in section {s}"),
@@ -55,13 +56,22 @@ fn run(cli: &Cli) -> Result<()> {
         return emit(&format!("{}\n", source.path.display()));
     }
     let page = lore::parse(&source.text);
-    let theme = theme::pick(cli.theme.as_deref())
-        .ok_or_else(|| anyhow!("unknown theme {:?}", cli.theme.as_deref().unwrap_or("")))?;
+    // the theme already said whether there are colours. crossterm would
+    // drop them on NO_COLOR even when --theme asks for them
+    crossterm::style::force_color_output(true);
+    let theme = theme::pick(
+        cli.theme.as_deref(),
+        theme::no_color_env(),
+        cfg.theme.as_deref(),
+        &cfg.colors,
+    );
+    let max = cfg.width.unwrap_or(pager::MAX_WIDTH);
     let tty = io::stdout().is_terminal();
     if tty && !cli.plain {
-        return Ok(pager::run(&page, &theme, env_width("MANWIDTH"))?);
+        let want = env_width("MANWIDTH").unwrap_or(max);
+        return Ok(pager::run(&page, &theme, want)?);
     }
-    let doc = render::page(&page, width(), &theme);
+    let doc = render::page(&page, width(max), &theme);
 
     // colours only when a person is looking. a pipe gets plain text
     emit(&if tty {
@@ -75,16 +85,16 @@ fn env_width(v: &str) -> Option<usize> {
     std::env::var(v).ok()?.parse().ok()
 }
 
-// MANWIDTH wins like in man, then the terminal, then COLUMNS, then 80.
-// the pager gets MANWIDTH too, see pager::run
-fn width() -> usize {
+// MANWIDTH wins like in man, then the terminal up to `max`, then COLUMNS,
+// then 80
+fn width(max: usize) -> usize {
     if let Some(w) = env_width("MANWIDTH") {
         return w;
     }
     if io::stdout().is_terminal()
         && let Ok((cols, _)) = crossterm::terminal::size()
     {
-        return (cols as usize).min(pager::MAX_WIDTH);
+        return (cols as usize).min(max);
     }
     env_width("COLUMNS").unwrap_or(80)
 }

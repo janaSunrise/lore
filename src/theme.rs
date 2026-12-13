@@ -40,10 +40,10 @@ pub struct Palette {
     pub text: Color,    // key hints
     pub base: Color,    // text on the badge and the current hit
     pub name: Color,    // page and command names
-    pub title: Color,   // the badge, types
-    pub heading: Color, // section rules
+    pub title: Color,   // section names, the badge, types
+    pub heading: Color, // subheadings, option groups
     pub label: Color,   // usage label, refs, links, functions
-    pub muted: Color,   // summary, hints, see also
+    pub muted: Color,   // source line, counts, hints, see also
     pub border: Color,  // rules and boxes
     pub number: Color,  // example numbers, literals
     pub code: Color,    // example commands, mono text
@@ -56,6 +56,33 @@ pub struct Palette {
 }
 
 impl Palette {
+    pub const SLOTS: [&str; 16] = [
+        "text", "base", "name", "title", "heading", "label", "muted", "border", "number", "code",
+        "flag", "arg", "path", "env", "hit", "current",
+    ];
+
+    pub fn slot_mut(&mut self, slot: &str) -> Option<&mut Color> {
+        Some(match slot {
+            "text" => &mut self.text,
+            "base" => &mut self.base,
+            "name" => &mut self.name,
+            "title" => &mut self.title,
+            "heading" => &mut self.heading,
+            "label" => &mut self.label,
+            "muted" => &mut self.muted,
+            "border" => &mut self.border,
+            "number" => &mut self.number,
+            "code" => &mut self.code,
+            "flag" => &mut self.flag,
+            "arg" => &mut self.arg,
+            "path" => &mut self.path,
+            "env" => &mut self.env,
+            "hit" => &mut self.hit,
+            "current" => &mut self.current,
+            _ => return None,
+        })
+    }
+
     pub fn theme(&self) -> Theme {
         let fg = |c| Look::new().fg(c);
         let bold = Look::new().add_modifier(Modifier::BOLD);
@@ -269,7 +296,7 @@ pub const ANSI: Palette = Palette {
     current: Color::Yellow,
 };
 
-pub const THEMES: &[(&str, Option<Palette>)] = &[
+const THEMES: &[(&str, Option<Palette>)] = &[
     ("catppuccin-mocha", Some(CATPPUCCIN_MOCHA)),
     ("catppuccin-latte", Some(CATPPUCCIN_LATTE)),
     ("rose-pine", Some(ROSE_PINE)),
@@ -285,20 +312,17 @@ pub fn names() -> impl Iterator<Item = &'static str> {
     THEMES.iter().map(|(n, _)| *n)
 }
 
-pub fn named(name: &str) -> Option<Theme> {
+// none for `none`
+fn palette(name: &str) -> Option<Palette> {
     THEMES
         .iter()
         .find(|(n, _)| *n == name)
-        .map(|(_, p)| p.as_ref().map_or_else(no_color, Palette::theme))
-}
-
-pub fn mocha() -> Theme {
-    CATPPUCCIN_MOCHA.theme()
+        .and_then(|(_, p)| *p)
 }
 
 /// no colours at all. the pager still needs its search hits and badge to
 /// show, so those get reverse video and underline, which NO_COLOR allows
-pub fn no_color() -> Theme {
+fn no_color() -> Theme {
     let reversed = Look::new().add_modifier(Modifier::REVERSED);
     let looks = [
         (Paint::Badge, reversed.add_modifier(Modifier::BOLD)),
@@ -310,16 +334,32 @@ pub fn no_color() -> Theme {
     }
 }
 
-/// a theme asked for by name wins. without one, `NO_COLOR` set (and not
-/// empty) means no colours, see https://no-color.org
-pub fn pick(name: Option<&str>) -> Option<Theme> {
-    match name {
-        Some(n) => named(n),
-        None => Some(match std::env::var_os("NO_COLOR") {
-            Some(v) if !v.is_empty() => no_color(),
-            _ => mocha(),
-        }),
+/// `NO_COLOR` set and not empty, see https://no-color.org
+pub fn no_color_env() -> bool {
+    std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty())
+}
+
+/// `--theme` wins, then `NO_COLOR`, then the config file's theme.
+/// `colors` changes slots of whichever theme that gives
+pub fn pick(
+    flag: Option<&str>,
+    no_color_env: bool,
+    config: Option<&str>,
+    colors: &[(String, Color)],
+) -> Theme {
+    let name = flag
+        .or(no_color_env.then_some("none"))
+        .or(config)
+        .unwrap_or(THEMES[0].0);
+    let Some(mut p) = palette(name) else {
+        return no_color();
+    };
+    for (slot, c) in colors {
+        if let Some(s) = p.slot_mut(slot) {
+            *s = *c;
+        }
     }
+    p.theme()
 }
 
 #[cfg(test)]
@@ -339,10 +379,64 @@ mod tests {
     #[test]
     fn every_theme_tells_hits_apart() {
         for name in names() {
-            let t = named(name).unwrap();
+            let t = pick(Some(name), false, None, &[]);
             assert_ne!(t.look(Paint::Match), t.look(Paint::Current), "{name}");
             assert_ne!(t.look(Paint::Badge), Look::default(), "{name}");
         }
+    }
+
+    // the struct literal won't build if a field is missing, so a field left
+    // out of SLOTS or slot_mut stays mocha's and the compare fails
+    #[test]
+    fn every_slot_has_a_place() {
+        let r = Color::Red;
+        let mut p = CATPPUCCIN_MOCHA;
+        for slot in Palette::SLOTS {
+            *p.slot_mut(slot).unwrap() = r;
+        }
+        let all_red = Palette {
+            text: r,
+            base: r,
+            name: r,
+            title: r,
+            heading: r,
+            label: r,
+            muted: r,
+            border: r,
+            number: r,
+            code: r,
+            flag: r,
+            arg: r,
+            path: r,
+            env: r,
+            hit: r,
+            current: r,
+        };
+        assert_eq!(p, all_red);
+        assert_eq!(p.slot_mut("nope"), None);
+    }
+
+    #[test]
+    fn flag_then_no_color_then_config() {
+        let mocha = CATPPUCCIN_MOCHA.theme();
+        let nord = NORD.theme();
+        assert_eq!(pick(None, false, None, &[]).looks, mocha.looks);
+        assert_eq!(pick(None, false, Some("nord"), &[]).looks, nord.looks);
+        assert_eq!(pick(None, true, Some("nord"), &[]).looks, no_color().looks);
+        assert_eq!(
+            pick(Some("nord"), true, Some("gruvbox"), &[]).looks,
+            nord.looks
+        );
+    }
+
+    #[test]
+    fn colors_change_slots() {
+        let t = pick(None, false, Some("nord"), &[("flag".into(), Color::Red)]);
+        assert_eq!(t.look(Paint::Text(Style::Flag)).fg, Some(Color::Red));
+        assert_eq!(t.look(Paint::Name), NORD.theme().look(Paint::Name));
+        // no colours stays no colours
+        let t = pick(Some("none"), false, None, &[("flag".into(), Color::Red)]);
+        assert_eq!(t.looks, no_color().looks);
     }
 
     #[test]

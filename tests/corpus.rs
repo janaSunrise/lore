@@ -10,7 +10,7 @@ use lore::locate::{ManPath, read_page};
 
 fn pages() -> Vec<PathBuf> {
     let mut out = Vec::new();
-    for dir in ManPath::from_system().dirs {
+    for dir in ManPath::from_system(Vec::new()).dirs {
         let Ok(subs) = std::fs::read_dir(&dir) else {
             continue;
         };

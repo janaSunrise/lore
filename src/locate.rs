@@ -1,8 +1,9 @@
 //! find and read man pages.
 //!
-//! search path, same order as macos `man`:
-//!   1. MANPATH. an empty entry (leading/trailing/double `:`) means default path
-//!   2. defaults: PATH-derived dirs, xcode, /usr/share/man + /usr/local/share/man, man.conf
+//! search path, same order as macos `man` after lore's own dirs:
+//!   1. `dirs` from lore's config file
+//!   2. MANPATH. an empty entry (leading/trailing/double `:`) means default path
+//!   3. defaults: PATH-derived dirs, xcode, /usr/share/man + /usr/local/share/man, man.conf
 //!
 //! only dirs that exist are kept, deduped, first one wins.
 
@@ -38,6 +39,8 @@ pub struct ManPath {
 /// everything the search path is built from
 #[derive(Debug, Default)]
 pub struct Env {
+    // lore's config file dirs before everything else
+    pub first: Vec<PathBuf>,
     pub manpath: Option<String>,
     pub path: Option<String>,
     pub mansect: Option<String>,
@@ -49,6 +52,7 @@ impl Env {
     pub fn from_system() -> Self {
         let var = |k| std::env::var(k).ok().filter(|v: &String| !v.is_empty());
         Env {
+            first: Vec::new(),
             manpath: std::env::var("MANPATH").ok(),
             path: var("PATH"),
             mansect: var("MANSECT"),
@@ -99,15 +103,20 @@ fn split_sections(list: &str) -> Vec<String> {
 }
 
 impl ManPath {
-    pub fn from_system() -> Self {
-        Self::build(&Env::from_system(), &|p| p.is_dir())
+    /// `first` goes before everything else
+    pub fn from_system(first: Vec<PathBuf>) -> Self {
+        let env = Env {
+            first,
+            ..Env::from_system()
+        };
+        Self::build(&env, &|p| p.is_dir())
     }
 
     // `is_dir` is injected so tests can fake a filesystem
     pub fn build(env: &Env, is_dir: &dyn Fn(&Path) -> bool) -> Self {
         let cfg = env.config.as_deref().map(Config::parse).unwrap_or_default();
 
-        let mut dirs = Vec::new();
+        let mut dirs = env.first.clone();
         match env.manpath.as_deref() {
             Some(mp) if !mp.is_empty() => {
                 for part in mp.split(':') {
@@ -402,6 +411,20 @@ mod tests {
                 "/Xcode/Developer/usr/share/man",
                 "/usr/X11/man",
             ])
+        );
+    }
+
+    #[test]
+    fn first_dirs_go_before_manpath() {
+        let env = Env {
+            first: paths(&["/home/me/man", "/missing", "/usr/share/man"]),
+            manpath: Some("/usr/share/man:/opt/man".into()),
+            ..Env::default()
+        };
+        let fs = fake_fs(&["/home/me/man", "/usr/share/man", "/opt/man"]);
+        assert_eq!(
+            ManPath::build(&env, &fs).dirs,
+            paths(&["/home/me/man", "/usr/share/man", "/opt/man"])
         );
     }
 

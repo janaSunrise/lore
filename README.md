@@ -15,7 +15,7 @@
 - **Options by mode**: on tar-style pages, options are grouped by the mode they
   apply to (`-c`, `-x`, …).
 - **Search**: smart-case, with a match count (`3 of 68`).
-- **Layout**: at most 100 columns wide, with aligned tables and hanging indents.
+- **Layout**: at most 100 columns wide by default, with aligned tables and hanging indents.
 - **Page lookup**: uses the same search path as `man` (`MANPATH`, `PATH`,
   Xcode, `man.conf`). Accepts `3 printf`, `printf(3)` or a file path. Reads
   gzipped pages and follows `.so` links.
@@ -71,6 +71,30 @@ lore --theme nord tar  # other colours
 | `nord`             | dark terminals                      |
 | `ansi`             | your terminal's own 16 colours      |
 | `none`             | no colours, same as `NO_COLOR`      |
+
+## Config
+
+lore reads `~/.config/lore/config.toml` (or `$XDG_CONFIG_HOME/lore/config.toml`,
+or the file `LORE_CONFIG` names). Every key is optional.
+
+```toml
+theme = "tokyo-night"
+
+# change any colour of the theme, as #rrggbb or a name like yellow
+[colors]
+heading = "#7dcfff"
+flag = "yellow"
+
+[pager]
+width = 100                # widest the text gets in the terminal
+
+[pages]
+dirs = ["~/.local/man"]    # extra man folders, searched first
+```
+
+Flags win over the environment (`NO_COLOR`, `MANWIDTH`), which wins over the
+file. A mistake in the file stops lore with the line it's on. Every key is
+explained in [docs/config.md](docs/config.md).
 
 ## License
 
